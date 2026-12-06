@@ -11,7 +11,7 @@ service account needs `get` on Jobs, `get` and `list` on Pods, and `get` on
 operation, Job owner, Pod owner, and container before returning logs.
 
 For history, ship action logs to a Loki server with the desired retention.
-The [Alloy example](../../examples/action-logs/config.alloy) selects Pods
+The [Alloy example](https://github.com/zyno-io/kube-failover-manager/blob/main/examples/action-logs/config.alloy) selects Pods
 marked `kfm.zyno.io/action-job=true` and copies Kubernetes' Job name label
 to `kfm_action_job`. Run a collector in the coordinator cluster with
 `get`, `list`, and `watch` on Pods and `get` on `pods/log` in the
