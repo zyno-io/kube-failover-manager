@@ -83,7 +83,7 @@ current engine roles and client admission before repairing a partial
 handoff.
 
 The default-branch image workflow publishes
-`ghcr.io/zyno-io/k8s-failover-manager-sql-handoff`. Use its digest with
+`ghcr.io/zyno-io/kube-failover-manager-helpers`. Use its digest with
 `--action-program /opt/k8s-failover-manager/handoff.py` and mount only the
 site inventory in the runbook ConfigMap.
 

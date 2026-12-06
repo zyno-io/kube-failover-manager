@@ -1,0 +1,11 @@
+**
+!go.mod
+!go.sum
+!cmd/
+!cmd/vultr-reserved-ip/
+!cmd/vultr-reserved-ip/*.go
+**/*_test.go
+!examples/
+!examples/sql-planned/
+!examples/sql-planned/handoff.py
+!examples/sql-planned/probe.py
