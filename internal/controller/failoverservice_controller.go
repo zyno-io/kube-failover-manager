@@ -64,6 +64,7 @@ const (
 // FailoverServiceReconciler reconciles a FailoverService object.
 type FailoverServiceReconciler struct {
 	client.Client
+	eventReader    client.Reader
 	Scheme         *runtime.Scheme
 	ClusterRole    string
 	ClusterID      string
@@ -96,8 +97,6 @@ type RemoteSyncer interface {
 // +kubebuilder:rbac:groups=apps,resources=deployments;statefulsets,verbs=get
 // +kubebuilder:rbac:groups=apps,resources=deployments/scale;statefulsets/scale,verbs=get;update;patch
 func (r *FailoverServiceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	log := logf.FromContext(ctx)
-
 	// Phase 1: Fetch & Validate
 	fs := &failoverv1alpha1.FailoverService{}
 	if err := r.Get(ctx, req.NamespacedName, fs); err != nil {
@@ -113,22 +112,7 @@ func (r *FailoverServiceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 
 	// Handle deletion
 	if !fs.DeletionTimestamp.IsZero() {
-		if fs.Status.Transition != nil && fs.Status.Transition.Operation != nil {
-			return ctrl.Result{}, fmt.Errorf("cannot remove a coordinated service during a handoff; recover the datastore before removing its finalizer")
-		}
-		if controllerutil.ContainsFinalizer(fs, finalizerName) {
-			// Best effort: clean stale connection-kill keys scoped to this FailoverService.
-			if r.ConnSignaler != nil {
-				if err := r.ConnSignaler.CleanupSignals(ctx, fs.Namespace, fs.Name); err != nil {
-					log.Error(err, "Failed to cleanup connection-kill signals during deletion")
-				}
-			}
-			controllerutil.RemoveFinalizer(fs, finalizerName)
-			if err := r.Update(ctx, fs); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-		return ctrl.Result{}, nil
+		return r.reconcileDeletion(ctx, fs)
 	}
 
 	// Add finalizer
@@ -181,6 +165,34 @@ func (r *FailoverServiceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	}
 
 	return r.reconcilePhase(ctx, fs)
+}
+
+func (r *FailoverServiceReconciler) reconcileDeletion(ctx context.Context, fs *failoverv1alpha1.FailoverService) (ctrl.Result, error) {
+	if fs.Status.Transition != nil && fs.Status.Transition.Operation != nil {
+		return ctrl.Result{}, fmt.Errorf("cannot remove a coordinated service during a handoff; recover the datastore before removing its finalizer")
+	}
+	if !controllerutil.ContainsFinalizer(fs, finalizerName) {
+		return ctrl.Result{}, nil
+	}
+	if err := r.finishEmergencyEvent(ctx, fs); err != nil {
+		return ctrl.Result{}, err
+	}
+	if fs.Status.PeerAliasesPending {
+		active := fs.Status.LastKnownFailoverActive != nil && *fs.Status.LastKnownFailoverActive
+		if err := r.reconcileAliasScope(ctx, fs, active, false, aliasLocal); err != nil {
+			return r.reportAliasFailure(ctx, fs, err)
+		}
+		if err := r.reconcileAliasScope(ctx, fs, active, true, aliasPeer); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	if r.ConnSignaler != nil {
+		if err := r.ConnSignaler.CleanupSignals(ctx, fs.Namespace, fs.Name); err != nil {
+			logf.FromContext(ctx).Error(err, "Failed to cleanup connection-kill signals during deletion")
+		}
+	}
+	controllerutil.RemoveFinalizer(fs, finalizerName)
+	return ctrl.Result{}, r.Update(ctx, fs)
 }
 
 func (r *FailoverServiceReconciler) reconcilePhase(ctx context.Context, fs *failoverv1alpha1.FailoverService) (ctrl.Result, error) {
@@ -365,6 +377,9 @@ func (r *FailoverServiceReconciler) beginTransition(ctx context.Context, fs *fai
 	// The event itself is created after the status write succeeds, so a failed
 	// status write cannot leave orphaned FailoverEvent objects.
 	transition.EventName = r.failoverEventName(fs, direction, &now)
+	if emergency {
+		transition.EventName = emergencyEventName(transition.Operation)
+	}
 
 	fs.Status.Transition = transition
 
@@ -1039,6 +1054,12 @@ func (r *FailoverServiceReconciler) reconcileFlushingConnections(ctx context.Con
 // completeTransition finalizes a transition and returns to idle.
 func (r *FailoverServiceReconciler) completeTransition(ctx context.Context, fs *failoverv1alpha1.FailoverService) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
+	emergency := fs.Status.Transition.Operation != nil && fs.Status.Transition.Operation.Mode == failoverv1alpha1.OperationModeEmergency
+	if emergency {
+		if err := r.checkpointEmergencyEvent(ctx, fs); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
 
 	// Record transition duration
 	if fs.Status.Transition != nil && fs.Status.Transition.StartedAt != nil {
@@ -1164,13 +1185,18 @@ func (r *FailoverServiceReconciler) completeTransition(ctx context.Context, fs *
 	if savedTransition.Operation != nil {
 		r.cleanupTransitionJobs(ctx, fs)
 	}
-	r.updateFailoverEvent(ctx, fs, failoverv1alpha1.EventOutcomeSucceeded)
+	if !emergency {
+		r.updateFailoverEvent(ctx, fs, failoverv1alpha1.EventOutcomeSucceeded)
+	}
 	fs.Status.Transition = nil
 
 	log.Info("Transition completed",
 		"failoverActive", fs.Spec.FailoverActive,
 		"activeGeneration", fs.Status.ActiveGeneration,
 		"activeCluster", fs.Status.ActiveCluster)
+	if emergency {
+		return ctrl.Result{Requeue: true}, nil
+	}
 	return ctrl.Result{RequeueAfter: antiEntropyInterval}, nil
 }
 
@@ -1353,9 +1379,26 @@ func (r *FailoverServiceReconciler) createFailoverEvent(ctx context.Context, fs 
 	log := logf.FromContext(ctx)
 	eventName := fs.Status.Transition.EventName
 
-	event := &failoverv1alpha1.FailoverEvent{
+	event := newFailoverEvent(fs, direction, trigger)
+	if err := r.Create(ctx, event); err != nil {
+		log.Error(err, "Failed to create FailoverEvent", "event", eventName)
+		return
+	}
+
+	event.Status = failoverv1alpha1.FailoverEventStatus{
+		StartedAt:              startedAt,
+		Outcome:                failoverv1alpha1.EventOutcomeInProgress,
+		ActiveGenerationBefore: fs.Status.ActiveGeneration,
+	}
+	if err := r.Status().Update(ctx, event); err != nil {
+		log.Error(err, "Failed to update FailoverEvent status", "event", eventName)
+	}
+}
+
+func newFailoverEvent(fs *failoverv1alpha1.FailoverService, direction, trigger string) *failoverv1alpha1.FailoverEvent {
+	return &failoverv1alpha1.FailoverEvent{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      eventName,
+			Name:      fs.Status.Transition.EventName,
 			Namespace: fs.Namespace,
 			OwnerReferences: []metav1.OwnerReference{
 				*metav1.NewControllerRef(fs, failoverv1alpha1.GroupVersion.WithKind("FailoverService")),
@@ -1367,21 +1410,6 @@ func (r *FailoverServiceReconciler) createFailoverEvent(ctx context.Context, fs 
 			TriggeredBy:        trigger,
 			Operation:          fs.Status.Transition.Operation,
 		},
-	}
-
-	if err := r.Create(ctx, event); err != nil {
-		log.Error(err, "Failed to create FailoverEvent", "event", eventName)
-		return
-	}
-
-	// Update status
-	event.Status = failoverv1alpha1.FailoverEventStatus{
-		StartedAt:              startedAt,
-		Outcome:                failoverv1alpha1.EventOutcomeInProgress,
-		ActiveGenerationBefore: fs.Status.ActiveGeneration,
-	}
-	if err := r.Status().Update(ctx, event); err != nil {
-		log.Error(err, "Failed to update FailoverEvent status", "event", eventName)
 	}
 }
 
@@ -1588,6 +1616,7 @@ func makeActionResults(actions []failoverv1alpha1.FailoverAction) []failoverv1al
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *FailoverServiceReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	r.eventReader = mgr.GetAPIReader()
 	builder := ctrl.NewControllerManagedBy(mgr).
 		For(&failoverv1alpha1.FailoverService{}).
 		Owns(&corev1.Service{}).

@@ -330,12 +330,17 @@ Provider changes and promotion must be safe to retry.
    run. A missing or mismatched approval leaves the request waiting.
    Failed Jobs halt the workflow and cannot be force-advanced.
 
+KFM saves the approved point and action results to the FailoverEvent before
+retiring the transition. If the controller restarts after committing the new
+active site, it finishes the event from the saved evidence.
+
 For a coordinator at the target site, `deferPeerAliases: true` lets a
 profile with both local and peer aliases publish locally after target
 verification, even while the former cluster's API is unreachable.
 `status.peerAliasesPending` stays set until KFM updates the delegated peer
 aliases to the verified target. KFM holds new operations while that
-publication is pending. Keep the old writer fenced until its role and
+publication is pending and retains the profile if deletion is requested
+before peer publication finishes. Keep the old writer fenced until its role and
 the recovery path are independently verified, including after alias
 catch-up.
 

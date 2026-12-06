@@ -23,6 +23,9 @@ func (r *FailoverServiceReconciler) reconcileCoordinatedIdle(
 	if fs.Name != fs.Spec.ServiceName {
 		return ctrl.Result{}, fmt.Errorf("a coordinated FailoverService must have the same name as its Service")
 	}
+	if err := r.finishEmergencyEvent(ctx, fs); err != nil {
+		return ctrl.Result{}, err
+	}
 
 	// Bootstrap points to the already verified primary. Once initialized,
 	// the last completed operation is the authority for idle DNS repair.

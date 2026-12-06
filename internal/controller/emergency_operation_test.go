@@ -8,6 +8,7 @@ import (
 	. "github.com/onsi/gomega"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -198,8 +199,16 @@ var _ = Describe("Emergency operations", func() {
 		verify := nextJob("verify:1")
 		Expect(address(k8sClient)).To(Equal(primary))
 		succeed(verify)
+
+		event := &failover.FailoverEvent{}
+		eventKey := client.ObjectKey{Namespace: key.Namespace, Name: eventName}
+		Expect(k8sClient.Get(ctx, eventKey, event)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, event)).To(Succeed())
 		for range 7 {
 			reconcile()
+			if fs.Status.Transition == nil {
+				break
+			}
 		}
 		Expect(fs.Status.Transition).To(BeNil())
 		Expect(fs.Status.LastCompletedOperation.Mode).To(Equal(failover.OperationModeEmergency))
@@ -207,12 +216,18 @@ var _ = Describe("Emergency operations", func() {
 		Expect(address(k8sClient)).To(Equal(standby))
 		Expect(address(peer.Client)).To(Equal(primary))
 
-		event := &failover.FailoverEvent{}
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: eventName}, event)).To(Succeed())
-		Expect(event.Status.Outcome).To(Equal(failover.EventOutcomeSucceeded))
+		Expect(k8sClient.Get(ctx, eventKey, event)).To(Succeed())
+		Expect(event.Status.Outcome).To(Equal(failover.EventOutcomeInProgress))
 		Expect(event.Status.PeerAliasesDeferred).To(BeTrue())
 		Expect(event.Status.EmergencyRecovery.Position).To(Equal(position))
 		Expect(event.Status.EmergencyRecovery.ApprovedAt).NotTo(BeNil())
+		Expect(event.Status.PreActionResults).To(HaveLen(5))
+
+		r = newCoordinator()
+		reconcile()
+		Expect(k8sClient.Get(ctx, eventKey, event)).To(Succeed())
+		Expect(event.Status.Outcome).To(Equal(failover.EventOutcomeSucceeded))
+		Expect(event.Status.ActiveGenerationAfter).To(Equal(fs.Status.ActiveGeneration))
 
 		fs.Spec.Operation = &failover.OperationRequest{
 			Mode: failover.OperationModePlanned, Target: failover.OperationTargetPrimary, Token: fs.Status.OperationToken,
@@ -229,5 +244,56 @@ var _ = Describe("Emergency operations", func() {
 		reconcile()
 		Expect(address(peer.Client)).To(Equal(standby))
 		Expect(fs.Status.PeerAliasesPending).To(BeFalse())
+	})
+
+	It("retains a terminating profile until its deferred peer alias points to the verified site", func() {
+		ctx := context.Background()
+		const name = "emergency-terminating"
+		const primary = "writer-pri.example.test"
+		const standby = "writer-fo.example.test"
+		key := client.ObjectKey{Namespace: "default", Name: name}
+		alias := &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: key.Namespace, Annotations: map[string]string{aliasOwnerAnnotation: name}},
+			Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName, ExternalName: primary},
+		}
+		peer := &emergencyAliasPeer{
+			Client:      fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(alias.DeepCopy()).Build(),
+			unavailable: true,
+		}
+		alias.Spec.ExternalName = standby
+		Expect(k8sClient.Create(ctx, alias)).To(Succeed())
+		target := failover.ClusterTarget{PrimaryModeAddress: primary, FailoverModeAddress: standby}
+		fs := &failover.FailoverService{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: key.Namespace, Finalizers: []string{finalizerName}},
+			Spec: failover.FailoverServiceSpec{
+				ServiceName: name, CoordinatorClusterID: "test-cluster",
+				Ports: []failover.Port{{Name: "sql", Port: 5432}}, PrimaryCluster: target, FailoverCluster: target,
+				Aliases: []failover.ExternalNameAlias{
+					{Name: name, Cluster: "Local", PrimaryAddress: primary, FailoverAddress: standby},
+					{Name: name, Cluster: failover.AliasPeer, PrimaryAddress: primary, FailoverAddress: standby},
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, fs)).To(Succeed())
+		active := true
+		fs.Status.LastKnownFailoverActive = &active
+		fs.Status.PeerAliasesPending = true
+		Expect(k8sClient.Status().Update(ctx, fs)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, fs)).To(Succeed())
+
+		r := newTestReconciler()
+		r.AliasPeer = peer
+		request := ctrl.Request{NamespacedName: key}
+		_, err := r.Reconcile(ctx, request)
+		Expect(err).To(MatchError(ContainSubstring("source Kubernetes API is unreachable")))
+		Expect(k8sClient.Get(ctx, key, fs)).To(Succeed())
+		Expect(fs.Finalizers).To(ContainElement(finalizerName))
+
+		peer.unavailable = false
+		_, err = r.Reconcile(ctx, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, key, fs)).To(Satisfy(apierrors.IsNotFound))
+		Expect(peer.Client.Get(ctx, key, alias)).To(Succeed())
+		Expect(alias.Spec.ExternalName).To(Equal(standby))
 	})
 })

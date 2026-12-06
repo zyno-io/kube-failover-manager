@@ -10,6 +10,8 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/uuid"
@@ -209,4 +211,82 @@ func (r *FailoverServiceReconciler) readRecoveryPoint(ctx context.Context, fs *f
 
 func validRecoveryText(value string, maxLength int) bool {
 	return strings.TrimSpace(value) != "" && len(value) <= maxLength && strings.IndexFunc(value, unicode.IsControl) == -1
+}
+
+func emergencyEventName(operation *failover.OperationRequest) string {
+	return "emergency-" + operation.Token
+}
+
+func validateEmergencyEvent(event *failover.FailoverEvent, fs *failover.FailoverService, operation *failover.OperationRequest) error {
+	if !event.DeletionTimestamp.IsZero() || !metav1.IsControlledBy(event, fs) ||
+		event.Spec.FailoverServiceRef != fs.Name || event.Spec.Operation == nil || *event.Spec.Operation != *operation {
+		return fmt.Errorf("event %s does not match the emergency operation for %s", event.Name, fs.Name)
+	}
+	return nil
+}
+
+func (r *FailoverServiceReconciler) readEmergencyEvent(ctx context.Context, fs *failover.FailoverService, name string, event *failover.FailoverEvent) error {
+	// Read through the API so a stale cache cannot hide a checkpoint from a later operation.
+	reader := r.eventReader
+	if reader == nil {
+		reader = r.Client
+	}
+	return reader.Get(ctx, client.ObjectKey{Namespace: fs.Namespace, Name: name}, event)
+}
+
+func (r *FailoverServiceReconciler) checkpointEmergencyEvent(ctx context.Context, fs *failover.FailoverService) error {
+	transition := fs.Status.Transition
+	event := &failover.FailoverEvent{}
+	if err := r.readEmergencyEvent(ctx, fs, transition.EventName, event); errors.IsNotFound(err) {
+		event = newFailoverEvent(fs, transition.TargetDirection, triggerManual)
+		if err := r.Create(ctx, event); err != nil {
+			return fmt.Errorf("restore emergency event: %w", err)
+		}
+	} else if err != nil {
+		return fmt.Errorf("read emergency event: %w", err)
+	}
+	if err := validateEmergencyEvent(event, fs, transition.Operation); err != nil {
+		return err
+	}
+	if event.Status.Outcome != "" && event.Status.Outcome != failover.EventOutcomeInProgress {
+		return fmt.Errorf("emergency event %s already has outcome %s", event.Name, event.Status.Outcome)
+	}
+	// Persist the evidence before retiring the transition. The event remains in
+	// progress until FailoverService status commits the new active site.
+	status := failover.FailoverEventStatus{
+		StartedAt: transition.StartedAt, Outcome: failover.EventOutcomeInProgress,
+		PreActionResults: transition.PreActionResults, EmergencyRecovery: transition.EmergencyRecovery,
+		PeerAliasesDeferred: fs.Status.PeerAliasesPending, ActiveGenerationBefore: fs.Status.ActiveGeneration,
+	}
+	if equality.Semantic.DeepEqual(event.Status, status) {
+		return nil
+	}
+	event.Status = status
+	return r.Status().Update(ctx, event)
+}
+
+func (r *FailoverServiceReconciler) finishEmergencyEvent(ctx context.Context, fs *failover.FailoverService) error {
+	operation := fs.Status.LastCompletedOperation
+	if operation == nil || operation.Mode != failover.OperationModeEmergency {
+		return nil
+	}
+	event := &failover.FailoverEvent{}
+	if err := r.readEmergencyEvent(ctx, fs, emergencyEventName(operation), event); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if err := validateEmergencyEvent(event, fs, operation); err != nil {
+		return err
+	}
+	if event.Status.Outcome == failover.EventOutcomeSucceeded {
+		return nil
+	}
+	point := event.Status.EmergencyRecovery
+	if event.Status.Outcome != failover.EventOutcomeInProgress || point == nil || point.ApprovedAt == nil ||
+		event.Status.ActiveGenerationBefore+1 != fs.Status.ActiveGeneration {
+		return fmt.Errorf("emergency event %s is missing verified completion evidence", event.Name)
+	}
+	event.Status.Outcome = failover.EventOutcomeSucceeded
+	event.Status.CompletedAt = fs.Status.LastTransitionTime
+	event.Status.ActiveGenerationAfter = fs.Status.ActiveGeneration
+	return r.Status().Update(ctx, event)
 }
