@@ -21,9 +21,6 @@ rules:
   - get
   - list
   - watch
-# NOTE: The Helm chart scopes this rule with resourceNames to the specific
-# remote kubeconfig Secret. When using kustomize, consider adding resourceNames
-# manually to restrict access.
 - apiGroups:
   - ""
   resources:
@@ -81,7 +78,7 @@ rules:
   - update
   - watch
 - apiGroups:
-  - k8s-failover.zyno.io
+  - kfm.zyno.io
   resources:
   - failoverevents
   verbs:
@@ -92,7 +89,7 @@ rules:
   - update
   - watch
 - apiGroups:
-  - k8s-failover.zyno.io
+  - kfm.zyno.io
   resources:
   - failoverevents/status
   - failoverservices/status
@@ -101,7 +98,7 @@ rules:
   - patch
   - update
 - apiGroups:
-  - k8s-failover.zyno.io
+  - kfm.zyno.io
   resources:
   - failoverservices
   verbs:
@@ -111,7 +108,7 @@ rules:
   - update
   - watch
 - apiGroups:
-  - k8s-failover.zyno.io
+  - kfm.zyno.io
   resources:
   - failoverservices/finalizers
   verbs:

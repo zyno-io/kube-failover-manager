@@ -1,6 +1,6 @@
 # CRD Specification
 
-**API Group:** `k8s-failover.zyno.io`
+**API Group:** `kfm.zyno.io`
 **Version:** `v1alpha1`
 **Kind:** `FailoverService`
 
@@ -185,7 +185,7 @@ mysql-failover   mysql-dns-alias  false                      primary          1 
 ## Full Example
 
 ```yaml
-apiVersion: k8s-failover.zyno.io/v1alpha1
+apiVersion: kfm.zyno.io/v1alpha1
 kind: FailoverService
 metadata:
   name: mysql-failover

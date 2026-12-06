@@ -429,7 +429,7 @@ func TestJobExecutor_EnvVars(t *testing.T) {
 func TestJobExecutor_OwnerRef(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(jobScheme()).Build()
 	ownerRef := &metav1.OwnerReference{
-		APIVersion: "k8s-failover.zyno.io/v1alpha1",
+		APIVersion: "kfm.zyno.io/v1alpha1",
 		Kind:       "FailoverService",
 		Name:       "test-fs",
 		UID:        "test-uid",

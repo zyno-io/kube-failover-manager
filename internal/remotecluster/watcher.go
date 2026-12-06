@@ -32,7 +32,7 @@ const (
 )
 
 var failoverServiceGVR = schema.GroupVersionResource{
-	Group:    "k8s-failover.zyno.io",
+	Group:    "kfm.zyno.io",
 	Version:  "v1alpha1",
 	Resource: "failoverservices",
 }

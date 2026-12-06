@@ -85,7 +85,7 @@ def render(args):
 
     addresses = {"primaryModeAddress": address("pri"), "failoverModeAddress": address("fo")}
     return {
-        "apiVersion": "k8s-failover.zyno.io/v1alpha1",
+        "apiVersion": "kfm.zyno.io/v1alpha1",
         "kind": "FailoverService",
         "metadata": {"name": "nats-active", "namespace": args.namespace},
         "spec": {

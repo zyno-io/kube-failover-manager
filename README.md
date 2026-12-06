@@ -163,7 +163,7 @@ data:
 ### FailoverService Custom Resource
 
 ```yaml
-apiVersion: k8s-failover.zyno.io/v1alpha1
+apiVersion: kfm.zyno.io/v1alpha1
 kind: FailoverService
 metadata:
   name: mysql-failover

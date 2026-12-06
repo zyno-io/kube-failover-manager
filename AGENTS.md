@@ -4,7 +4,7 @@
 
 Kubernetes operator (Kubebuilder 4.x / controller-runtime) that orchestrates DNS-based failover across two clusters. A `FailoverService` CRD controls a managed Service, executing transition actions (HTTP, Job, Scale, WaitReady) through a state machine, and killing stale connections via a DaemonSet agent.
 
-**API Group:** `k8s-failover.zyno.io` | **Version:** `v1alpha1` | **Kind:** `FailoverService`
+**API Group:** `kfm.zyno.io` | **Version:** `v1alpha1` | **Kind:** `FailoverService`
 
 ## Project Structure
 

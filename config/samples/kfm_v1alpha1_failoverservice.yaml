@@ -1,4 +1,4 @@
-apiVersion: k8s-failover.zyno.io/v1alpha1
+apiVersion: kfm.zyno.io/v1alpha1
 kind: FailoverService
 metadata:
   labels:

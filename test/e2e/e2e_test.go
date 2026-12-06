@@ -329,7 +329,7 @@ var _ = Describe("Manager", Ordered, func() {
 				const primaryAddr = "primary.toggle.example.com"
 				const failoverAddr = "failover.toggle.example.com"
 
-				cr := strings.NewReader(fmt.Sprintf(`apiVersion: k8s-failover.zyno.io/v1alpha1
+				cr := strings.NewReader(fmt.Sprintf(`apiVersion: kfm.zyno.io/v1alpha1
 kind: FailoverService
 metadata:
   name: %s
@@ -419,7 +419,7 @@ func resolveSamplePath() (string, error) {
 		return "", fmt.Errorf("could not determine e2e test source location")
 	}
 	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", ".."))
-	samplePath := filepath.Join(repoRoot, "config", "samples", "k8s-failover_v1alpha1_failoverservice.yaml")
+	samplePath := filepath.Join(repoRoot, "config", "samples", "kfm_v1alpha1_failoverservice.yaml")
 	if _, err := os.Stat(samplePath); err != nil {
 		return "", fmt.Errorf("sample manifest not found at %q: %w", samplePath, err)
 	}

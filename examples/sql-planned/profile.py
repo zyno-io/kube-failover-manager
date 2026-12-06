@@ -50,7 +50,7 @@ def render(args):
         "failoverModeAddress": aliases[0]["failoverAddress"],
     }
     return {
-        "apiVersion": "k8s-failover.zyno.io/v1alpha1",
+        "apiVersion": "kfm.zyno.io/v1alpha1",
         "kind": "FailoverService",
         "metadata": {"name": profile, "namespace": args.namespace},
         "spec": {
