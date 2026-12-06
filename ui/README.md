@@ -46,7 +46,21 @@ The KFM OpenAPI contract generates the TypeScript client through `@zyno-io/opena
   revision, and it binds to this route's operation ID and Emergency mode; any change clears it; 412, 428 or a point
   mismatch waits for a newer read; an unknown outcome is read back, never re-sent. An accepted approval is shown as
   not yet applied until the operation reports `approvedAt`.
+- `src/components/ActionJobStatus.vue` and `src/components/ActionLogPanel.vue` a Job action's pods, container images
+  and states, and its on-demand container logs (see below). `src/lib/jobs.ts` maps container states and log errors.
 - `src/demo/` the demo transport, only in demo builds.
+
+## Job actions and logs
+
+An action that runs a Kubernetes Job reports the Job name, its pods and each container's image and state. Waiting
+reasons such as `ContainerCreating`, `ErrImagePull` and `ImagePullBackOff` are shown as reported, with a plain-language
+hint. The server lists pods only for the live operation; finished operations keep the Job name and a Grafana link
+(`job.grafanaLogsUrl`) for historical logs. Older actions without an `id` or `job` render as before.
+
+Container logs are never fetched in the background. An Operator opens a container's log panel explicitly; only then does
+the console call `readActionLogs`, re-reading the bounded snapshot every few seconds while the container runs and once
+more when it terminates. Closing the panel, the pod disappearing from the operation, a 404 from the server, or leaving
+the page stops polling and aborts the read in flight. Output is rendered as plain text, never as HTML.
 
 ## Switchover modes
 

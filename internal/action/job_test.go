@@ -91,6 +91,9 @@ func TestJobExecutor_Create(t *testing.T) {
 	if job.Spec.Template.Spec.Containers[0].Image != "alpine:latest" {
 		t.Errorf("unexpected image: %s", job.Spec.Template.Spec.Containers[0].Image)
 	}
+	if job.Spec.Template.Labels["kfm.zyno.io/action-job"] != "true" {
+		t.Fatalf("missing action log discovery label: %v", job.Spec.Template.Labels)
+	}
 }
 
 func TestJobExecutor_Running(t *testing.T) {

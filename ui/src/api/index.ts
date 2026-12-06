@@ -30,4 +30,4 @@ export function setTransportForTests(t: ConsoleTransport | null) {
 }
 
 export { ApiError, isDefinitiveRefusal } from './errors';
-export type { ApprovalResult, ConsoleTransport, SubmitResult } from './transport';
+export type { ActionLogTarget, ApprovalResult, ConsoleTransport, SubmitResult } from './transport';

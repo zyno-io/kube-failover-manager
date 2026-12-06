@@ -9,6 +9,7 @@ import { auth } from './composables/auth';
 import { retrySession, startSession } from './composables/session';
 import { resetRecoveryApprovalsForTests } from './composables/recoveryApproval';
 import { resetSwitchoversForTests } from './composables/switchover';
+import { uuidFrom } from './demo/data';
 import { demoControls, demoTransport, resetDemo } from './demo/transport';
 import { routes } from './routes';
 
@@ -300,11 +301,42 @@ describe('console app (demo transport)', () => {
 
     it('has no retry, abandon, emergency or bypass controls on a planned-only, halted service', async () => {
         await open('/services/data/pxc');
+        // A service with a current operation reads it directly after the service and history, so its first render
+        // takes more than one demo read: advance the clock until that render replaces the loading block.
+        const loading = () => document.querySelector('[role="status"][aria-label="Loading service"]');
+        for (let i = 0; i < 10 && loading(); i++) await settle(100);
+        expect(loading()).toBeNull();
         expect(text()).toContain('This operation is halted');
         expect(text()).toContain('cannot resume, retry or cancel');
         const labels = Array.from(document.querySelectorAll('button, a')).map(e => e.textContent?.toLowerCase() ?? '');
         for (const banned of ['retry', 'abandon', 'emergency', 'bypass', 'force', 'cancel operation', 'resume'])
             expect(labels.filter(l => l.includes(banned) && !l.includes('try again'))).toEqual([]);
+    });
+
+    it('shows a halted Job action pod and its logs only while the log panel is open', async () => {
+        const reads = vi.spyOn(demoTransport, 'readActionLogs');
+        const r = await open(`/services/data/pxc/operations/${uuidFrom('data/pxc/halted')}`);
+        const job = byTestId('action-job')!;
+        expect(job.textContent).toContain('pxc-verify-quorum-');
+        expect(job.textContent).toContain('quorum-check');
+        expect(job.textContent).toContain('registry.demo.invalid/kfm/pxc-tools:8.0');
+        expect(job.textContent).toContain('Error');
+        expect(byTestId('grafana-link')?.getAttribute('href')).toMatch(/^https:\/\/grafana\.demo\.invalid\//);
+        expect(text()).not.toMatch(/never shown/i);
+        await settle(5000);
+        expect(reads).not.toHaveBeenCalled();
+
+        await click(button('Show logs'));
+        await settle();
+        expect(byTestId('log-text')?.textContent).toContain('ERROR: quorum was not reached within 90 s.');
+        const opened = reads.mock.calls.length;
+        expect(opened).toBeGreaterThan(0);
+
+        // Leaving the page ends the reads.
+        await r.push('/services/data/pxc/operations');
+        await routeIs(r, 'timeline');
+        await settle(10_000);
+        expect(reads.mock.calls.length).toBe(opened);
     });
 
     it('shows read-only and disables switchover for a viewer', async () => {

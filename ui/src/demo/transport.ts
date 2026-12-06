@@ -20,7 +20,7 @@ import type {
     SiteObservation
 } from '@/api/types';
 
-import { buildServices, emergencyPlan, iso, livePlan, recoveryPoint, SEC, type SimLive, type SimService } from './data';
+import { actionId, buildServices, emergencyPlan, iso, livePlan, recoveryPoint, SEC, type SimLive, type SimService, simJob, simJobLogs } from './data';
 
 /** Demo-only switches, driven by the demo banner. */
 export const demoControls = reactive<{ signedIn: boolean; role: Role; outage: boolean }>({ signedIn: true, role: 'Operator', outage: false });
@@ -101,8 +101,21 @@ function timeline(op: SimLive): { start: number; end: number }[] {
     });
 }
 
-/** Where a live operation is at `now`, computed from timestamps so it keeps moving across page navigations. */
+/**
+ * Where a live operation is at `now`, computed from timestamps so it keeps moving across page navigations. Every
+ * action carries its stable ID, and a Job step that has started carries its Job with live pod and container state.
+ */
 function evaluate(op: SimLive, now: number): Evaluated {
+    const ev = evaluateSteps(op, now);
+    const tl = timeline(op);
+    ev.actions = ev.actions.map((a, i) => {
+        const job = simJob(op.steps[i]!, op.id, a.state, { ...tl[i]!, now }, true);
+        return { id: actionId(i), ...a, ...(job ? { job } : {}) };
+    });
+    return ev;
+}
+
+function evaluateSteps(op: SimLive, now: number): Evaluated {
     if (now < op.startAt) {
         return { state: 'Queued', actions: op.steps.map(s => ({ label: s.label, phase: s.phase, state: 'Pending' as const })), finished: null };
     }
@@ -184,6 +197,8 @@ function settle(svc: SimService, now: number) {
             // A finished operation no longer holds the slot, so it carries no revision.
             const done = liveDto(svc.live, ev);
             delete done.revision;
+            // Pods are reported only for the live operation; a finished one keeps its Job name and Grafana link.
+            done.actions = done.actions.map(a => (a.job ? { ...a, job: { name: a.job.name, ...(a.job.grafanaLogsUrl ? { grafanaLogsUrl: a.job.grafanaLogsUrl } : {}) } } : a));
             svc.history.unshift(done);
             svc.activeSite = svc.live.target;
             svc.generation = svc.live.generationBefore + 1;
@@ -311,7 +326,8 @@ export const demoTransport: ConsoleTransport = {
             if (at < 0) throw problem(400, 'invalid-request', 'Invalid request', 'The cursor is not valid.');
             from = at + 1;
         }
-        const operations = all.slice(from, from + limit);
+        // Like the server, a list reports only each Job's name; pods and the Grafana link come from getOperation.
+        const operations = all.slice(from, from + limit).map(op => ({ ...op, actions: op.actions.map(a => (a.job ? { ...a, job: { name: a.job.name } } : a)) }));
         const more = from + limit < all.length;
         const page: OperationPage = { operations, ...(more ? { nextCursor: `after:${operations[operations.length - 1]!.id}` } : {}) };
         return page;
@@ -322,6 +338,26 @@ export const demoTransport: ConsoleTransport = {
         const op = operationsFor(find(namespace, name), Date.now()).find(x => x.id === operationId);
         if (!op) throw problem(404, 'not-found', 'Not found');
         return op;
+    },
+
+    async readActionLogs(namespace, name, operationId, wantedAction, target, o) {
+        await begin(o);
+        // Like the live adapter: Operators only, the live operation only, and only a pod and container of that action's Job.
+        if (demoControls.role !== 'Operator') throw problem(403, 'forbidden', 'Forbidden', 'Operator access is required for container logs');
+        const svc = find(namespace, name);
+        const now = Date.now();
+        settle(svc, now);
+        const live = svc.live;
+        if (!live || live.id !== operationId) throw problem(404, 'not-found', 'Not found', 'Active operation not found');
+        const ev = evaluate(live, now);
+        const i = ev.actions.findIndex(a => a.id === wantedAction);
+        const action = ev.actions[i];
+        if (!action?.job) throw problem(404, 'not-found', 'Not found', 'Action Job not found');
+        const pod = action.job.pods?.find(p => p.name === target.pod);
+        const container = pod?.containers.find(c => c.name === target.container);
+        if (!container) throw problem(404, 'not-found', 'Not found', 'Action container not found');
+        if (container.state === 'Waiting' && container.restartCount === 0) throw problem(409, 'logs-unavailable', 'Container logs are not available yet');
+        return { text: simJobLogs(live.steps[i]!, action.state === 'Failed', { ...timeline(live)[i]!, now }) };
     },
 
     async submitOperation(namespace, name, args, o) {

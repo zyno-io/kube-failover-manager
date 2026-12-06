@@ -10,6 +10,7 @@ export interface ErrorDescription {
 
 const BY_CODE: Record<ProblemCode, { title: string; message: string; transient: boolean }> = {
     'invalid-request': { title: 'The request was not valid.', message: 'Nothing was changed.', transient: false },
+    'logs-unavailable': { title: 'Container logs are not available yet.', message: 'The container may not have started, or it was replaced.', transient: true },
     'session-expired': { title: 'Your session ended.', message: 'Sign in again to continue.', transient: false },
     forbidden: { title: 'Not permitted.', message: 'Your role or the request origin is not allowed to do this. Nothing was changed.', transient: false },
     'not-found': { title: 'Not found.', message: 'It does not exist, or it is outside your authorized inventory.', transient: false },

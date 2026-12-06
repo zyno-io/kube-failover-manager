@@ -5,7 +5,7 @@ import { client } from '@/openapi-client-generated/client.gen';
 
 import { ApiError, isProblem, malformed } from './errors';
 import type { ConsoleTransport, ReadOptions } from './transport';
-import type { Operation, OperationPage, Service, ServiceList, Session } from './types';
+import type { ActionLogs, Operation, OperationPage, Service, ServiceList, Session } from './types';
 
 // The API is same-origin, so the generated client keeps its default relative base URL and the
 // browser sends the HttpOnly session cookie. The browser holds no token. Operating data must
@@ -122,6 +122,19 @@ export const realTransport: ConsoleTransport = {
     async getOperation(namespace, name, operationId, o) {
         const data = await call(() => DefaultApi.getOperation({ path: { namespace, name, operationId }, signal: o?.signal, throwOnError: true }));
         return checkOperation(data);
+    },
+
+    async readActionLogs(namespace, name, operationId, actionId, target, o) {
+        const data = await call(() =>
+            DefaultApi.readActionLogs({
+                path: { namespace, name, operationId, actionId },
+                query: { pod: target.pod, container: target.container },
+                signal: o?.signal,
+                throwOnError: true
+            })
+        );
+        if (!isObject(data) || typeof data.text !== 'string') throw malformed('action logs');
+        return data as ActionLogs;
     },
 
     async submitOperation(namespace, name, args, o) {

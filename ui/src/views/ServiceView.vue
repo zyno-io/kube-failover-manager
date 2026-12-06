@@ -101,7 +101,7 @@
                         <RouterLink class="btn sm" :to="operationPath(namespace, name, current.id)">Open <AppIcon name="chevron-right" /></RouterLink>
                     </div>
                 </div>
-                <div class="card-body"><ActionSteps :operation="current" /></div>
+                <div class="card-body"><ActionSteps :operation="current" :namespace="namespace" :name="name" /></div>
             </section>
 
             <section class="card" aria-labelledby="sites-h">
@@ -238,8 +238,9 @@ const poller = usePoller<Snapshot>({
             t.listOperations(props.namespace, props.name, { limit: 10 }, { signal })
         ]);
         let current = service.operationId ? (page.operations.find(o => o.id === service.operationId) ?? null) : null;
-        if (service.operationId && !current) {
-            // The current operation is normally in the first page; fetch it directly if it is not.
+        if (service.operationId) {
+            // Read the current operation directly: only that read reports its Job pods and container states. The
+            // history page's copy (when present) is the fallback if the direct read fails.
             try {
                 current = await t.getOperation(props.namespace, props.name, service.operationId, { signal });
             } catch (e) {

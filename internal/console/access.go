@@ -15,7 +15,7 @@ import (
 // Every identity admitted by that application's sysadmin policy is a console operator.
 func CloudflareAccess(ctx context.Context, issuer, audience string) (func(context.Context, string) (Identity, error), error) {
 	endpoint, err := url.Parse(issuer)
-	if err != nil || endpoint.Scheme != "https" || !strings.HasSuffix(endpoint.Hostname(), ".cloudflareaccess.com") ||
+	if err != nil || endpoint.Scheme != httpsScheme || !strings.HasSuffix(endpoint.Hostname(), ".cloudflareaccess.com") ||
 		issuer != "https://"+endpoint.Hostname() || audience == "" {
 		return nil, fmt.Errorf("configure a Cloudflare Access team URL and application audience")
 	}
@@ -44,6 +44,6 @@ func verifyAccess(verify *oidc.IDTokenVerifier) func(context.Context, string) (I
 		if token.Subject == "" || claims.Type != "app" || !strings.Contains(claims.Email, "@") {
 			return Identity{}, fmt.Errorf("assertion is not a Cloudflare Access user identity")
 		}
-		return Identity{DisplayName: claims.Email, Role: "Operator"}, nil
+		return Identity{DisplayName: claims.Email, Role: operatorRole}, nil
 	}
 }

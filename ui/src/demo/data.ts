@@ -1,6 +1,20 @@
 // LOCAL DEMO DATA. Invented services and results, used only by builds made with `--mode demo`.
 // Nothing here represents real infrastructure, and a normal build never contains this file.
-import type { Action, Operation, OperationMode, Phase, Publication, Readiness, RequestMode, Site } from '@/api/types';
+import type { Action, ActionContainer, ActionJob, Operation, OperationMode, Phase, Publication, Readiness, RequestMode, Site } from '@/api/types';
+
+/** A Kubernetes Job a step runs, as the demo simulates it. */
+export interface SimJob {
+    /** Job name prefix; the operation's short ID is appended. */
+    name: string;
+    container: string;
+    image: string;
+    /** Output lines, printed evenly while the container runs. */
+    logs: string[];
+    /** Output lines instead of `logs` when this step is the one that fails. */
+    failLogs?: string[];
+    /** The first image pulls fail and back off before the registry serves the image. */
+    slowPull?: boolean;
+}
 
 export interface SimStep {
     phase: Phase;
@@ -9,6 +23,8 @@ export interface SimStep {
     /** Result text if this step is the one that halts the operation. */
     failSummary?: string;
     ms: number;
+    /** Present when the step runs a Job, so the console can show its pod and container state. */
+    job?: SimJob;
 }
 
 /**
@@ -82,21 +98,79 @@ const DAY = 24 * HOUR;
 
 const site = (s: Site) => (s === 'Primary' ? 'Primary' : 'Failover');
 
-type Row = [Phase, string, string, number?];
+type Row = [Phase, string, string, number?, SimJob?];
 const PRE: Phase = 'ExecutingPreActions';
 const RES: Phase = 'UpdatingResources';
 const POST: Phase = 'ExecutingPostActions';
 
-const steps = (rows: Row[]): SimStep[] => rows.map(([phase, label, summary, ms]) => ({ phase, label, summary, ms: ms ?? 2600 }));
+const steps = (rows: Row[]): SimStep[] => rows.map(([phase, label, summary, ms, job]) => ({ phase, label, summary, ms: ms ?? 2600, ...(job ? { job } : {}) }));
+
+// Invented images on a reserved, unresolvable domain.
+const IMAGE = (name: string) => `registry.demo.invalid/kfm/${name}`;
+
+const JOBS = {
+    pgFence: {
+        name: 'pg-fence-drain',
+        container: 'fence',
+        image: IMAGE('pg-tools:16.4'),
+        logs: [
+            'Closing pooled client admission on pgbouncer.',
+            'Pooled admission closed. 37 client connections drained.',
+            'Closing direct client admission.',
+            'Direct admission closed. 4 client connections drained.',
+            'Waiting for the replica to replay the final WAL position.',
+            'Replica replayed 0/5D3A9F8. Fence complete.'
+        ]
+    },
+    pgVerify: {
+        name: 'pg-verify-writes',
+        container: 'verify',
+        image: IMAGE('pg-tools:16.4'),
+        logs: ['Writing test marker kfm-canary-7f3a.', 'Marker committed on the new writer.', 'Waiting for reverse replay on the former writer.', 'Marker replayed on the former writer. Verification passed.']
+    },
+    pgRecord: {
+        name: 'pg-record-point',
+        container: 'record',
+        image: IMAGE('pg-tools:16.4'),
+        logs: ['Reading pg_last_wal_replay_lsn() on the replica.', 'Last durable replay position: 0/5D3A9F8.', 'Recovery point recorded.']
+    },
+    pxcQuorum: {
+        name: 'pxc-verify-quorum',
+        container: 'quorum-check',
+        image: IMAGE('pxc-tools:8.0'),
+        logs: ['Checking Galera quorum on the target cluster.', 'wsrep_cluster_status=Primary wsrep_cluster_size=3', 'Quorum holds. Verification passed.'],
+        failLogs: [
+            'Checking Galera quorum on the target cluster.',
+            'wsrep_cluster_status=non-Primary wsrep_cluster_size=2 (want 3)',
+            'Waiting for quorum, 60 s left.',
+            'wsrep_cluster_status=non-Primary wsrep_cluster_size=2 (want 3)',
+            'Waiting for quorum, 30 s left.',
+            'ERROR: quorum was not reached within 90 s.'
+        ]
+    },
+    natsRestore: {
+        name: 'nats-restore-snapshot',
+        container: 'restore',
+        image: IMAGE('nats-restore:2.10'),
+        slowPull: true,
+        logs: [
+            'Fetching snapshot js-snap-2026-12-06T11:58Z.',
+            'Restoring stream ORDERS (1.2 GiB).',
+            'Restoring stream EVENTS (340 MiB).',
+            'Restoring 5 durable consumers.',
+            'Restored positions match the snapshot manifest.'
+        ]
+    }
+} satisfies Record<string, SimJob>;
 
 const PLANS: Record<string, (t: Site) => SimStep[]> = {
     postgresql: t =>
         steps([
             [PRE, 'Check replication lag', 'The standby is 0.4 s behind the writer.'],
-            [PRE, 'Fence and drain the current writer', 'Pooled and direct client paths are closed. The replica replayed the final WAL position.'],
+            [PRE, 'Fence and drain the current writer', 'Pooled and direct client paths are closed. The replica replayed the final WAL position.', undefined, JOBS.pgFence],
             [PRE, `Promote the ${site(t)} writer`, 'CloudNativePG switched timelines using the former writer’s demotion token.'],
             [RES, 'Publish both PostgreSQL aliases', `The pooled and direct aliases now select the ${site(t)} site.`],
-            [POST, 'Verify writes and reverse replay', 'A committed test marker replayed on the former writer.'],
+            [POST, 'Verify writes and reverse replay', 'A committed test marker replayed on the former writer.', undefined, JOBS.pgVerify],
             [POST, 'Verify admission gates reopen', 'Client admission is open on the new site.']
         ]),
     pxc: t =>
@@ -104,7 +178,7 @@ const PLANS: Record<string, (t: Site) => SimStep[]> = {
             [PRE, 'Check cluster sync state', 'All nodes report Synced.'],
             [PRE, 'Fence, drain and promote PXC', 'Application connections settled and the target reached the final GTID before promotion.'],
             [RES, `Publish the ${site(t)} endpoint`, `ExternalName now points at the ${site(t)} site.`],
-            [POST, 'Verify cluster quorum', `Quorum holds on the ${site(t)} cluster.`],
+            [POST, 'Verify cluster quorum', `Quorum holds on the ${site(t)} cluster.`, undefined, JOBS.pxcQuorum],
             [POST, 'Verify admission gates reopen', 'Client admission is open on the new site.']
         ]),
     redis: t =>
@@ -117,7 +191,8 @@ const PLANS: Record<string, (t: Site) => SimStep[]> = {
     jetstream: t =>
         steps([
             [PRE, 'Settle publish and acknowledgment work', 'Final stream and durable consumer positions are recorded.'],
-            [PRE, `Restore the snapshot at the ${site(t)} site`, 'Restored stream and consumer positions agree with the snapshot.'],
+            // Long enough to watch the image pull fail, back off and then succeed.
+            [PRE, `Restore the snapshot at the ${site(t)} site`, 'Restored stream and consumer positions agree with the snapshot.', 12_000, JOBS.natsRestore],
             [RES, `Publish the ${site(t)} NATS alias`, 'The alias selects the restored JetStream domain.'],
             [POST, 'Verify publish, consume and acknowledge', 'The canary completed a round trip and the relay reconnected.']
         ]),
@@ -140,12 +215,12 @@ const EMERGENCY_PLANS: Record<string, (t: Site) => SimStep[]> = {
     postgresql: t =>
         steps([
             [PRE, `Fence the ${site(t === 'Primary' ? 'Failover' : 'Primary')} writer`, 'The former writer is fenced. Pooled and direct client paths are closed.'],
-            [PRE, 'Record the recovery point', `The ${site(t)} replica reported its last durable WAL position.`],
+            [PRE, 'Record the recovery point', `The ${site(t)} replica reported its last durable WAL position.`, undefined, JOBS.pgRecord],
             [PRE, 'Wait for recovery-point approval', 'An operator approved the exact recorded recovery point.'],
             [PRE, 'Recheck the fence', 'The former writer is still fenced.'],
             [PRE, `Promote the ${site(t)} writer at the recovery point`, 'CloudNativePG promoted the replica at the approved position.'],
             [RES, 'Publish both PostgreSQL aliases', `The pooled and direct aliases now select the ${site(t)} site.`],
-            [POST, 'Verify writes on the new writer', `A committed test marker is readable on the ${site(t)} writer.`]
+            [POST, 'Verify writes on the new writer', `A committed test marker is readable on the ${site(t)} writer.`, undefined, JOBS.pgVerify]
         ])
 };
 const EMERGENCY_GATE = 2;
@@ -183,6 +258,69 @@ export function uuidFrom(seed: string): string {
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
+// ---------------------------------------------------------------- simulated Jobs
+
+/** The stable action address within an operation. */
+export const actionId = (index: number) => `step-${index}`;
+
+/** Waiting reasons a Job's container shows before it runs, each until the given fraction of the step. */
+const NORMAL_START: [string, number][] = [['ContainerCreating', 0.3]];
+const SLOW_PULL_START: [string, number][] = [
+    ['ContainerCreating', 0.12],
+    ['ErrImagePull', 0.3],
+    ['ImagePullBackOff', 0.55]
+];
+const startStages = (job: SimJob) => (job.slowPull ? SLOW_PULL_START : NORMAL_START);
+
+const jobName = (job: SimJob, operationId: string) => `${job.name}-${operationId.slice(0, 8)}`;
+const podName = (job: string) => `${job}-${uuidFrom(job).slice(0, 5)}`;
+
+/** An invented Grafana Explore link scoped to the Job and its time window. The demo never opens it. */
+function grafanaUrl(job: string, from: number, to: number): string {
+    const left = { datasource: 'loki', queries: [{ refId: 'A', expr: `{job_name="${job}"}` }], range: { from: String(from - MIN), to: String(to + MIN) } };
+    return `https://grafana.demo.invalid/explore?left=${encodeURIComponent(JSON.stringify(left))}`;
+}
+
+/** What the console reports for a step's Job. Pods are listed only while the operation is live, as the server does. */
+export function simJob(step: SimStep, operationId: string, state: Action['state'], t: { start: number; end: number; now: number }, withPods: boolean): ActionJob | undefined {
+    const job = step.job;
+    if (!job || state === 'Pending' || state === 'Skipped') return undefined;
+    const name = jobName(job, operationId);
+    const view: ActionJob = { name, grafanaLogsUrl: grafanaUrl(name, t.start, Math.min(t.end, t.now)) };
+    if (!withPods) return view;
+    const base = { name: job.container, image: job.image, restartCount: 0 };
+    let phase: string;
+    let container: ActionContainer;
+    if (state === 'Running') {
+        const f = Number.isFinite(t.end) && t.end > t.start ? (t.now - t.start) / (t.end - t.start) : 1;
+        const waiting = startStages(job).find(([, until]) => f < until)?.[0];
+        phase = waiting ? 'Pending' : 'Running';
+        container = waiting ? { ...base, state: 'Waiting', reason: waiting, ready: false } : { ...base, state: 'Running', ready: true };
+    } else if (state === 'Succeeded') {
+        phase = 'Succeeded';
+        container = { ...base, state: 'Terminated', reason: 'Completed', ready: false };
+    } else {
+        phase = 'Failed';
+        container = { ...base, state: 'Terminated', reason: 'Error', ready: false };
+    }
+    return { ...view, pods: [{ name: podName(name), phase, containers: [container] }] };
+}
+
+/** The container's output so far, timestamped like the server's log reads: lines appear evenly once it is running. */
+export function simJobLogs(step: SimStep, failed: boolean, t: { start: number; end: number; now: number }): string {
+    const job = step.job;
+    if (!job) return '';
+    const lines = failed && job.failLogs ? job.failLogs : job.logs;
+    const from = t.start + startStages(job).at(-1)![1] * (t.end - t.start);
+    if (t.now < from) return '';
+    const span = Math.max(1, t.end - from);
+    const shown = t.now >= t.end ? lines.length : Math.min(lines.length, 1 + Math.floor(((t.now - from) / span) * lines.length));
+    return lines
+        .slice(0, shown)
+        .map((line, k) => `${iso(from + Math.round((k / lines.length) * span))} ${line}\n`)
+        .join('');
+}
+
 /** A finished operation, with action timestamps laid end to end from `start`. */
 function finishedOperation(
     id: string,
@@ -192,7 +330,9 @@ function finishedOperation(
     requestedAt: number,
     plan: SimStep[],
     gens: { before: number; after: number },
-    failAt?: number
+    failAt?: number,
+    /** Older records predate action IDs and Job details; only newer ones carry them. */
+    observable = true
 ): Operation {
     const startedAt = requestedAt + 2 * SEC;
     let t = startedAt;
@@ -200,18 +340,24 @@ function finishedOperation(
     let phase: Phase | undefined;
     for (let i = 0; i < plan.length; i++) {
         const s = plan[i]!;
+        const ident = observable ? { id: actionId(i) } : {};
         if (failAt !== undefined && i > failAt) {
-            actions.push({ label: s.label, phase: s.phase, state: 'Pending' });
+            actions.push({ ...ident, label: s.label, phase: s.phase, state: 'Pending' });
             continue;
         }
         const failed = failAt === i;
+        const state = failed ? 'Failed' : 'Succeeded';
+        // A finished operation's Job pods are gone; only the Grafana link to its history remains.
+        const job = observable ? simJob(s, id, state, { start: t, end: t + s.ms, now: t + s.ms }, false) : undefined;
         actions.push({
+            ...ident,
             label: s.label,
             phase: s.phase,
-            state: failed ? 'Failed' : 'Succeeded',
+            state,
             summary: failed ? (s.failSummary ?? 'The check did not pass.') : s.summary,
             startedAt: iso(t),
-            completedAt: iso(t + s.ms)
+            completedAt: iso(t + s.ms),
+            ...(job ? { job } : {})
         });
         t += s.ms;
         phase = s.phase;
@@ -247,14 +393,16 @@ function buildHistory(key: string, namespace: string, name: string, count: numbe
         const requestedAt = now - spanMs + Math.round((i / count) * spanMs) + ((i * 7919) % (3 * HOUR));
         const id = uuidFrom(`${namespace}/${name}/${i}`);
         const p = plan(target);
+        // The older half of the history was recorded before actions carried IDs and Job details.
+        const observable = i >= count / 2;
         if (outcomes[i] === 'fail') {
             const failAt = p.length - 2;
             p[failAt] = { ...p[failAt]!, failSummary: failSummaryFor(key) };
-            ops.push(finishedOperation(id, 'Planned', target, 'Failed', requestedAt, p, { before: gen, after: gen }, failAt));
+            ops.push(finishedOperation(id, 'Planned', target, 'Failed', requestedAt, p, { before: gen, after: gen }, failAt, observable));
             continue; // the verified site does not move
         }
         const mode: OperationMode = outcomes[i] === 'legacy' ? 'Legacy' : 'Planned';
-        ops.push(finishedOperation(id, mode, target, 'Succeeded', requestedAt, p, { before: gen, after: gen + 1 }));
+        ops.push(finishedOperation(id, mode, target, 'Succeeded', requestedAt, p, { before: gen, after: gen + 1 }, undefined, observable));
         site = target;
         gen++;
     }
