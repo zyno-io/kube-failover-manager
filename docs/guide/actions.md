@@ -59,7 +59,7 @@ Creates a Kubernetes Job to run arbitrary workloads. Ideal for database migratio
 | `env` | `[]` | Kubernetes environment variables, including `valueFrom.secretKeyRef` |
 | `runAsUser` | image default | Positive numeric UID for a Job in a Restricted namespace. Enables non-root execution, RuntimeDefault seccomp, no privilege escalation, and drops all capabilities. |
 | `workingDir` | image default | Absolute working directory inside the container |
-| `fileMounts` | `[]` | Read-only Secret or ConfigMap file projections, keyed by absolute `mountPath` |
+| `fileMounts` | `[]` | Secret, ConfigMap, or existing PVC mounts keyed by absolute `mountPath` |
 | `serviceAccountName` | `""` | Service account for the Job's pod |
 | `automountServiceAccountToken` | account default | Set to `false` for jobs that do not use the Kubernetes API |
 | `activeDeadlineSeconds` | `300` | Maximum runtime before the Job is terminated |
