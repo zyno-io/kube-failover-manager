@@ -301,6 +301,11 @@ describe('console app (demo transport)', () => {
 
     it('has no retry, abandon, emergency or bypass controls on a planned-only, halted service', async () => {
         await open('/services/data/pxc');
+        // A service with a current operation reads it directly after the service and history, so its first render
+        // takes more than one demo read: advance the clock until that render replaces the loading block.
+        const loading = () => document.querySelector('[role="status"][aria-label="Loading service"]');
+        for (let i = 0; i < 10 && loading(); i++) await settle(100);
+        expect(loading()).toBeNull();
         expect(text()).toContain('This operation is halted');
         expect(text()).toContain('cannot resume, retry or cancel');
         const labels = Array.from(document.querySelectorAll('button, a')).map(e => e.textContent?.toLowerCase() ?? '');
