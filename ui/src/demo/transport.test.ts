@@ -185,3 +185,136 @@ describe('demo transport', () => {
         expect(s.sites.find(x => x.site === 'Failover')?.readiness).toBe('NotReady');
     });
 });
+
+const emergency = (ns: string, name: string, target: Site, ifMatch: string, requestId = newRequestId()) =>
+    run(t.submitOperation(ns, name, { ifMatch, body: { requestId, mode: 'Emergency', target } }));
+const approve = (ns: string, name: string, id: string, ifMatch: string, recoveryPointId: string) =>
+    run(t.approveRecoveryPoint(ns, name, id, { ifMatch, body: { recoveryPointId } }));
+const opOf = (ns: string, name: string, id: string) => run(t.getOperation(ns, name, id));
+
+/** Advance until the emergency operation has recorded its point and is waiting for approval. */
+async function untilAwaiting(ns: string, name: string, id: string): Promise<Operation> {
+    let op = await opOf(ns, name, id);
+    for (let i = 0; i < 30 && !op.emergencyRecovery; i++) {
+        await vi.advanceTimersByTimeAsync(1000);
+        op = await opOf(ns, name, id);
+    }
+    return op;
+}
+
+describe('demo emergency failover', () => {
+    it('reports emergency eligibility per target, and omits it for planned-only profiles', async () => {
+        const pg = await svc('data', 'postgresql');
+        expect(pg.emergencyTargets).toEqual([{ target: 'Failover', allowed: true }]);
+
+        const redis = await svc('cache', 'redis');
+        expect(redis.emergencyTargets).toEqual([{ target: 'Primary', allowed: false, reason: 'ConfigurationInvalid' }]);
+
+        for (const [ns, name] of [
+            ['data', 'pxc'],
+            ['messaging', 'jetstream'],
+            ['voice', 'sipbridge'],
+            ['voice', 'rtpbridge']
+        ] as const) {
+            expect((await svc(ns, name)).emergencyTargets).toBeUndefined();
+        }
+
+        demoControls.role = 'Viewer';
+        expect((await svc('data', 'postgresql')).emergencyTargets).toEqual([{ target: 'Failover', allowed: false, reason: 'ReadOnly' }]);
+    });
+
+    it('rechecks eligibility per mode on submission', async () => {
+        const js = await svc('messaging', 'jetstream');
+        expect(await status(emergency('messaging', 'jetstream', 'Failover', js.revision))).toBe(409);
+        const redis = await svc('cache', 'redis');
+        expect(await status(emergency('cache', 'redis', 'Primary', redis.revision))).toBe(409);
+        const pg = await svc('data', 'postgresql');
+        expect(await status(emergency('data', 'postgresql', 'Primary', pg.revision))).toBe(409);
+        expect(await status(run(t.submitOperation('data', 'postgresql', { ifMatch: pg.revision, body: { requestId: newRequestId(), mode: 'Sudden' as never, target: 'Failover' } })))).toBe(400);
+    });
+
+    it('never reads back a request ID under a different mode', async () => {
+        const pg = await svc('data', 'postgresql');
+        const id = newRequestId();
+        const ok = await emergency('data', 'postgresql', 'Failover', pg.revision, id);
+        expect(ok.status).toBe(202);
+        expect(ok.operation).toMatchObject({ mode: 'Emergency', target: 'Failover', state: 'Queued' });
+        expect(ok.operation.revision).toBeTruthy();
+        expect(ok.operation.emergencyRecovery).toBeUndefined();
+        expect((await emergency('data', 'postgresql', 'Failover', pg.revision, id)).status).toBe(200);
+        expect(await status(submit('data', 'postgresql', 'Failover', pg.revision, id))).toBe(409);
+
+        // The emergency operation holds the same exclusive slot as a planned one.
+        const busy = await svc('data', 'postgresql');
+        expect(busy.plannedTargets.every(c => c.reason === 'Busy' || c.reason === 'AlreadyActive')).toBe(true);
+        expect(busy.emergencyTargets?.every(c => !c.allowed)).toBe(true);
+        expect(await status(submit('data', 'postgresql', 'Failover', busy.revision))).toBe(409);
+    });
+
+    it('stops at the recovery point until it is approved, refusing stale or wrong evidence, then succeeds', async () => {
+        const pg = await svc('data', 'postgresql');
+        const id = (await emergency('data', 'postgresql', 'Failover', pg.revision)).operation.id;
+
+        let op = await untilAwaiting('data', 'postgresql', id);
+        const first = op.emergencyRecovery!;
+        expect(first).toMatchObject({ possibleDataLoss: expect.stringMatching(/\S/) });
+        expect(first.approvedAt).toBeUndefined();
+        expect(op.state).toBe('Running');
+
+        // It waits indefinitely without approval and the verified site does not move.
+        await vi.advanceTimersByTimeAsync(120_000);
+        op = await opOf('data', 'postgresql', id);
+        expect(op.state).toBe('Running');
+        expect(op.actions.find(a => a.state === 'Running')?.label).toBe('Wait for recovery-point approval');
+        expect((await svc('data', 'postgresql')).activeSite).toBe('Primary');
+
+        // Wrong inputs are refused before anything is recorded.
+        expect(await status(approve('data', 'postgresql', id, '', first.id))).toBe(428);
+        expect(await status(approve('data', 'postgresql', id, op.revision!, ''))).toBe(400);
+        expect(await status(approve('data', 'postgresql', 'ffffffff-ffff-4fff-8fff-ffffffffffff', op.revision!, first.id))).toBe(404);
+        demoControls.role = 'Viewer';
+        expect(await status(approve('data', 'postgresql', id, op.revision!, first.id))).toBe(403);
+        demoControls.role = 'Operator';
+
+        // Scenario: the point is re-recorded once, so the reviewed evidence is stale.
+        expect(await status(approve('data', 'postgresql', id, op.revision!, first.id))).toBe(412);
+        op = await opOf('data', 'postgresql', id);
+        const second = op.emergencyRecovery!;
+        expect(second.id).not.toBe(first.id);
+        expect(second.position).not.toBe(first.position);
+        expect(second.approvedAt).toBeUndefined();
+
+        // The old point at the current revision is a mismatch.
+        expect(await status(approve('data', 'postgresql', id, op.revision!, first.id))).toBe(409);
+
+        const accepted = await approve('data', 'postgresql', id, op.revision!, second.id);
+        expect(accepted.status).toBe(202);
+        expect(accepted.operation.emergencyRecovery).toMatchObject({ id: second.id });
+        expect(accepted.operation.emergencyRecovery?.approvedAt).toBeTruthy();
+        // Idempotent for the same point; any other point conflicts.
+        expect((await approve('data', 'postgresql', id, op.revision!, second.id)).status).toBe(200);
+        expect(await status(approve('data', 'postgresql', id, op.revision!, first.id))).toBe(409);
+
+        for (let i = 0; i < 60 && op.state !== 'Succeeded'; i++) {
+            await vi.advanceTimersByTimeAsync(2000);
+            op = await opOf('data', 'postgresql', id);
+        }
+        expect(op.state).toBe('Succeeded');
+        expect(op.revision).toBeUndefined();
+        expect(op.activeGenerationAfter).toBe(15);
+        expect(op.actions.every(a => a.state === 'Succeeded')).toBe(true);
+        const after = await svc('data', 'postgresql');
+        expect(after).toMatchObject({ state: 'Idle', activeSite: 'Failover', activeGeneration: 15 });
+
+        // A finished operation is not awaiting approval.
+        expect(await status(approve('data', 'postgresql', id, 'x', second.id))).toBe(409);
+    });
+
+    it('refuses approval for a planned operation', async () => {
+        const pg = await svc('data', 'postgresql');
+        const id = (await submit('data', 'postgresql', 'Failover', pg.revision)).operation.id;
+        await vi.advanceTimersByTimeAsync(5000);
+        const op = await opOf('data', 'postgresql', id);
+        expect(await status(approve('data', 'postgresql', id, op.revision!, 'rp-x'))).toBe(409);
+    });
+});

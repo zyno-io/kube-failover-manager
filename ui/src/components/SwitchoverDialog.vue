@@ -46,10 +46,40 @@
                         <span class="muted"> {{ state.target ? directionLabel(state.target).toLowerCase() : '' }}<template v-if="targetCluster"> to cluster <code>{{ targetCluster }}</code></template></span>
                     </dd>
                 </div>
+                <div v-if="state.modeAuto" data-testid="mode-fact">
+                    <dt>Mode</dt>
+                    <dd><StatusTag :badge="modeBadge('Planned')" /> <span class="muted">the only mode offered for this target</span></dd>
+                </div>
             </dl>
 
+            <!-- Shown whenever Emergency is eligible: the operator must pick a mode. Only server-reported eligible modes are offered. -->
+            <fieldset v-if="!state.modeAuto" class="mode-choice" :disabled="submitting" data-testid="mode-choice">
+                <legend>Mode <span class="muted">(choose one)</span></legend>
+                <label v-for="m in modeOptions" :key="m" class="mode-option" :class="{ emergency: m === 'Emergency', selected: state.mode === m }">
+                    <input type="radio" name="switchover-mode" :value="m" :checked="state.mode === m" :disabled="!choices.includes(m)" @change="sw.setMode(m)" />
+                    <span class="mode-text">
+                        <strong>{{ m === 'Emergency' ? 'Emergency failover' : 'Planned switchover' }}</strong>
+                        <span v-if="!choices.includes(m)" class="muted"> (no longer available)</span>
+                        <span class="mode-desc">{{ MODE_TEXT[m] }}</span>
+                    </span>
+                </label>
+                <p v-if="!modeOptions.length" class="muted">No mode is available for this target right now.</p>
+            </fieldset>
+
+            <div v-if="state.mode === 'Emergency'" class="notice danger" data-testid="emergency-notice">
+                <AppIcon name="alert-triangle" />
+                <div class="notice-body">
+                    <p>
+                        <strong>Emergency failover.</strong> KFM fences the {{ sourceLabel }} site and records a recovery point, then stops. It promotes the
+                        {{ state.target ? siteLabel(state.target) : '' }} site only after an operator separately reviews and approves that exact recovery point,
+                        which can mean losing writes made after it. Confirming here does not approve the recovery point.
+                    </p>
+                </div>
+            </div>
+
             <p :id="descId" class="note">
-                KFM verifies the target before marking the switch complete.
+                <template v-if="state.mode === 'Emergency'">KFM rechecks the fence after approval and verifies the target before marking the failover complete.</template>
+                <template v-else>KFM verifies the target before marking the switch complete.</template>
             </p>
 
             <label v-if="state.changed" class="ack">
@@ -77,6 +107,10 @@
                     <dd>
                         <SiteTag :site="state.intent.target" kind="requested" /> <span class="muted">for {{ state.intent.namespace }}/{{ state.intent.name }}</span>
                     </dd>
+                </div>
+                <div>
+                    <dt>Mode</dt>
+                    <dd><StatusTag :badge="modeBadge(state.intent.mode)" /></dd>
                 </div>
                 <div>
                     <dt>Request ID</dt>
@@ -117,13 +151,15 @@
 <script lang="ts" setup>
 import { computed } from 'vue';
 
+import type { RequestMode } from '@/api/types';
 import { useSessionInfo } from '@/composables/session';
 import type { Switchover } from '@/composables/switchover';
-import { directionLabel, siteLabel } from '@/lib/labels';
+import { directionLabel, modeBadge, siteLabel } from '@/lib/labels';
 
 import AppIcon from './AppIcon.vue';
 import ModalDialog from './ModalDialog.vue';
 import SiteTag from './SiteTag.vue';
+import StatusTag from './StatusTag.vue';
 
 const props = defineProps<{ switchover: Switchover }>();
 
@@ -131,13 +167,33 @@ const sw = props.switchover;
 const state = sw.state;
 const { environment, coordinator } = useSessionInfo();
 
+const MODE_TEXT: Record<RequestMode, string> = {
+    Planned: 'The controlled sequence: KFM drains the current writer, waits for the target to catch up, then promotes, publishes and verifies.',
+    Emergency:
+        'For when the serving site cannot hand off. KFM fences the source and records a recovery point, then waits. A separate approval of that exact point is required before it promotes.'
+};
+
 const descId = `switch-desc-${sw.state.intent?.requestId ?? 'review'}`;
 const snapshot = computed(() => state.snapshot);
 const submitting = computed(() => state.step === 'submitting');
 const block = computed(() => sw.confirmBlock.value);
+const choices = computed(() => sw.choices.value);
+/** Eligible modes, plus a chosen mode that has since become unavailable so the operator sees why confirm is blocked. */
+const modeOptions = computed<RequestMode[]>(() => (state.mode && !choices.value.includes(state.mode) ? [...choices.value, state.mode] : choices.value));
 const targetCluster = computed(() => snapshot.value?.sites.find(s => s.site === state.target)?.clusterId);
-const title = computed(() => (state.step === 'unknown' ? 'Request outcome unknown' : 'Confirm planned switchover'));
-const confirmLabel = computed(() => (snapshot.value && state.target ? `Switch ${snapshot.value.label} to ${siteLabel(state.target)} site` : 'Confirm'));
+const sourceLabel = computed(() => (state.target === 'Failover' ? 'Primary' : 'Failover'));
+const title = computed(() => {
+    if (state.step === 'unknown') return 'Request outcome unknown';
+    if (state.mode === 'Emergency') return 'Confirm emergency failover';
+    if (state.mode === 'Planned') return 'Confirm planned switchover';
+    return 'Choose a switchover mode';
+});
+const confirmLabel = computed(() => {
+    if (!snapshot.value || !state.target) return 'Confirm';
+    if (state.mode === 'Emergency') return `Start emergency failover of ${snapshot.value.label} to ${siteLabel(state.target)} site`;
+    if (state.mode === 'Planned') return `Switch ${snapshot.value.label} to ${siteLabel(state.target)} site`;
+    return 'Choose a mode first';
+});
 
 const acknowledged = computed({
     get: () => state.acknowledged,
@@ -185,6 +241,60 @@ const dismiss = () => sw.dismissUnresolved();
 }
 
 .note {
+    font-size: 12.5px;
+}
+
+.mode-choice {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+
+    legend {
+        margin-bottom: 6px;
+        padding: 0;
+        color: var(--text);
+        font-weight: 600;
+    }
+}
+
+.mode-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    cursor: pointer;
+
+    input {
+        margin-top: 2px;
+    }
+
+    &.selected {
+        border-color: var(--focus);
+        background: var(--accent-soft);
+    }
+
+    &.emergency.selected {
+        border-color: var(--danger-border);
+        background: var(--danger-soft);
+    }
+}
+
+.mode-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+
+    strong {
+        color: var(--text);
+    }
+}
+
+.mode-desc {
     font-size: 12.5px;
 }
 

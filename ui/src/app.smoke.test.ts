@@ -7,6 +7,7 @@ import App from './App.vue';
 import { setTransportForTests } from './api';
 import { auth } from './composables/auth';
 import { retrySession, startSession } from './composables/session';
+import { resetRecoveryApprovalsForTests } from './composables/recoveryApproval';
 import { resetSwitchoversForTests } from './composables/switchover';
 import { demoControls, demoTransport, resetDemo } from './demo/transport';
 import { routes } from './routes';
@@ -40,6 +41,12 @@ const click = async (b: HTMLElement) => {
     b.click();
     await flushPromises();
 };
+const radio = (mode: 'Planned' | 'Emergency') => {
+    const r = document.querySelector<HTMLInputElement>(`[data-testid="mode-choice"] input[value="${mode}"]`);
+    if (!r) throw new Error(`No ${mode} mode option. Page text: ${text().slice(0, 600)}`);
+    return r;
+};
+const byTestId = <T extends HTMLElement = HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`);
 
 beforeAll(async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
@@ -58,6 +65,8 @@ afterEach(async () => {
     wrapper?.unmount();
     wrapper = null;
     resetSwitchoversForTests();
+    resetRecoveryApprovalsForTests();
+    vi.restoreAllMocks();
     sessionStorage.clear();
     resetDemo();
     void retrySession(); // a demo call: it only completes as the fake clock advances
@@ -86,7 +95,13 @@ describe('console app (demo transport)', () => {
 
         await click(button('Review failover'));
         const dialog = document.querySelector('dialog')!;
+        // PostgreSQL also offers Emergency, so nothing is preselected: the operator picks Planned explicitly.
+        expect(dialog.textContent).toContain('Choose a switchover mode');
+        expect(button('Choose a mode first').disabled).toBe(true);
+        expect(dialog.querySelectorAll('[data-testid="mode-choice"] input[type="radio"]')).toHaveLength(2);
+        await click(radio('Planned'));
         expect(dialog.textContent).toContain('Confirm planned switchover');
+        expect(dialog.querySelector('[data-testid="emergency-notice"]')).toBeNull();
         expect(dialog.textContent).toContain('PostgreSQL');
         expect(dialog.textContent).toContain('Demo'); // environment
         expect(dialog.textContent).toContain('zc-demo-trusted');
@@ -102,6 +117,7 @@ describe('console app (demo transport)', () => {
         await settle(400);
         expect(submit).toHaveBeenCalledTimes(1);
         expect(submit.mock.calls[0]![2].ifMatch).toMatch(/^"postgresql-r\d+"$/);
+        expect(submit.mock.calls[0]![2].body.mode).toBe('Planned');
 
         // The receipt leads to the operation, still unverified.
         await routeIs(r, 'operation');
@@ -163,7 +179,14 @@ describe('console app (demo transport)', () => {
 
     it('halts JetStream at verification and shows the failed step without claiming success', async () => {
         const r = await open('/services/messaging/jetstream');
+        // A planned-only profile keeps the simple planned flow: no mode choice, no emergency wording.
+        expect(text()).toContain('Planned switchover');
+        expect(byTestId('modes-Failover')).toBeNull();
         await click(button('Review failover'));
+        expect(byTestId('mode-fact')).not.toBeNull();
+        expect(byTestId('mode-choice')).toBeNull();
+        expect(document.querySelector('dialog')!.textContent).toContain('Confirm planned switchover');
+        expect(document.querySelector('dialog')!.textContent?.toLowerCase()).not.toContain('emergency');
         await click(button('Switch JetStream to Failover site'));
         await settle(400);
         await routeIs(r, 'operation');
@@ -173,7 +196,109 @@ describe('console app (demo transport)', () => {
         expect(text()).not.toContain('is the verified serving site');
     });
 
-    it('has no retry, abandon, emergency or bypass controls', async () => {
+    it('runs an emergency failover that stops for an explicit recovery-point approval, refuses stale evidence, then succeeds', async () => {
+        const submit = vi.spyOn(demoTransport, 'submitOperation');
+        const approve = vi.spyOn(demoTransport, 'approveRecoveryPoint');
+        const r = await open('/services/data/postgresql');
+        expect(text()).toContain('Switchover and emergency failover');
+        expect(byTestId('modes-Failover')?.textContent).toContain('Emergency available');
+
+        await click(button('Review failover'));
+        await click(radio('Emergency'));
+        const dialog = document.querySelector('dialog')!;
+        expect(dialog.textContent).toContain('Confirm emergency failover');
+        expect(byTestId('emergency-notice')?.textContent).toContain('Confirming here does not approve the recovery point.');
+        await click(button('Start emergency failover of PostgreSQL to Failover site'));
+        await settle(400);
+        expect(submit).toHaveBeenCalledTimes(1);
+        expect(submit.mock.calls[0]![2].body).toMatchObject({ mode: 'Emergency', target: 'Failover' });
+
+        await routeIs(r, 'operation');
+        await settle();
+        expect(text()).toContain('Recorded, not started.');
+        for (let i = 0; i < 20 && !text().includes('Waiting for recovery-point approval.'); i++) await settle(1000);
+        expect(byTestId('outcome')?.textContent).toContain('Waiting for recovery-point approval.');
+        const firstPoint = byTestId('recovery-id')!.textContent!.trim();
+        expect(byTestId('recovery-position')?.textContent).toBe('0/5D3A9F8');
+        expect(byTestId('recovery')?.textContent).toContain('Possible data loss');
+
+        // It does not move on without approval.
+        await settle(30_000);
+        expect(byTestId('outcome')?.textContent).toContain('Waiting for recovery-point approval.');
+
+        // The review shows the exact point, and approval needs its own confirmation.
+        await click(button('Review recovery point'));
+        const submitApproval = () => byTestId<HTMLButtonElement>('approve-submit')!;
+        const ack = () => document.querySelector<HTMLInputElement>('[data-testid="approve-ack"] input')!;
+        expect(byTestId('approve-point')?.textContent).toBe(firstPoint);
+        expect(byTestId('approve-revision')?.textContent).toBeTruthy();
+        expect(byTestId('approve-ack')?.textContent).toContain(`recovery point ${firstPoint} at durable position 0/5D3A9F8`);
+        expect(submitApproval().disabled).toBe(true);
+        ack().click();
+        await flushPromises();
+        expect(submitApproval().disabled).toBe(false);
+
+        // Demo scenario: the coordinator re-records the point, so the reviewed evidence is stale. Nothing is approved.
+        submitApproval().click();
+        submitApproval().click();
+        await settle(400);
+        await settle(400);
+        expect(approve).toHaveBeenCalledTimes(1);
+        expect(approve.mock.calls[0]![3].body.recoveryPointId).toBe(firstPoint);
+        expect(byTestId('approval-changed')).not.toBeNull();
+        const secondPoint = byTestId('approve-point')!.textContent!.trim();
+        expect(secondPoint).not.toBe(firstPoint);
+        expect(byTestId('approve-position')?.textContent).toBe('0/5D3B120');
+        expect(ack().checked).toBe(false);
+        expect(submitApproval().disabled).toBe(true);
+
+        ack().click();
+        await flushPromises();
+        await click(submitApproval());
+        await settle(400);
+        expect(approve).toHaveBeenCalledTimes(2);
+        expect(approve.mock.calls[1]![3].body.recoveryPointId).toBe(secondPoint);
+        // An accepted request alone is not shown as completion.
+        expect(text()).not.toContain('is the verified serving site');
+
+        for (let i = 0; i < 30 && !text().includes('Succeeded.'); i++) await settle(2000);
+        expect(text()).toContain('The Failover site is the verified serving site at generation 15.');
+        expect(byTestId('recovery')?.textContent).toContain('Approved');
+        expect(submit).toHaveBeenCalledTimes(1);
+        expect(approve).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps recovery-point approval unavailable for a viewer and while data is stale', async () => {
+        const approve = vi.spyOn(demoTransport, 'approveRecoveryPoint');
+        const r = await open('/services/data/postgresql');
+        await click(button('Review failover'));
+        await click(radio('Emergency'));
+        await click(button('Start emergency failover of PostgreSQL to Failover site'));
+        await settle(400);
+        await routeIs(r, 'operation');
+        for (let i = 0; i < 20 && !text().includes('Waiting for recovery-point approval.'); i++) await settle(1000);
+        expect(button('Review recovery point').disabled).toBe(false);
+
+        demoControls.outage = true;
+        await settle(12_000);
+        expect(text()).toContain('This view may be out of date.');
+        expect(button('Review recovery point').disabled).toBe(true);
+        expect(text()).toContain('Data is stale. Waiting for a fresh read.');
+        demoControls.outage = false;
+        await settle(10_000);
+        expect(button('Review recovery point').disabled).toBe(false);
+
+        demoControls.role = 'Viewer';
+        const refreshing = retrySession();
+        await settle();
+        await refreshing;
+        await settle(2000);
+        expect(button('Review recovery point').disabled).toBe(true);
+        expect(text()).toContain('Read-only: your account cannot approve recovery points.');
+        expect(approve).not.toHaveBeenCalled();
+    });
+
+    it('has no retry, abandon, emergency or bypass controls on a planned-only, halted service', async () => {
         await open('/services/data/pxc');
         expect(text()).toContain('This operation is halted');
         expect(text()).toContain('cannot resume, retry or cancel');

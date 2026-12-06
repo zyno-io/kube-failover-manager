@@ -55,6 +55,19 @@
                 </div>
             </div>
 
+            <div v-if="current && awaitingApproval(current)" class="notice warning" role="status" data-testid="awaiting-approval">
+                <AppIcon name="lock" />
+                <div class="notice-body">
+                    <p>
+                        <strong>Emergency failover is waiting for recovery-point approval.</strong> The source is fenced. KFM promotes nothing until an operator
+                        approves the exact recorded recovery point on the operation page.
+                    </p>
+                </div>
+                <div class="notice-actions">
+                    <RouterLink class="btn sm" :to="operationPath(namespace, name, current.id)">Open operation <AppIcon name="chevron-right" /></RouterLink>
+                </div>
+            </div>
+
             <div v-if="service.state === 'Unknown'" class="notice warning" role="status">
                 <AppIcon name="help" />
                 <div class="notice-body">
@@ -78,10 +91,12 @@
                     <div>
                         <h2 id="current-h">Current operation</h2>
                         <p>
-                            {{ siteLabel(current.target) }} target · requested <time :datetime="current.requestedAt">{{ formatAge(current.requestedAt, now) }}</time>
+                            {{ modeBadge(current.mode).label }} · {{ siteLabel(current.target) }} target · requested
+                            <time :datetime="current.requestedAt">{{ formatAge(current.requestedAt, now) }}</time>
                         </p>
                     </div>
                     <div class="header-actions">
+                        <StatusTag :badge="modeBadge(current.mode)" />
                         <StatusTag :badge="operationStateBadge(current.state)" />
                         <RouterLink class="btn sm" :to="operationPath(namespace, name, current.id)">Open <AppIcon name="chevron-right" /></RouterLink>
                     </div>
@@ -186,8 +201,9 @@ import { usePageTitle } from '@/composables/title';
 import { useNow } from '@/composables/useNow';
 import { ACTIVE_POLL_MS, IDLE_POLL_MS, usePoller } from '@/composables/usePoller';
 import { formatAge, formatDateTime } from '@/lib/format';
-import { isInTransition, operationStateBadge, phaseLabel, publicationLabel, readinessBadge, serviceStateBadge, siteLabel } from '@/lib/labels';
+import { isInTransition, modeBadge, operationStateBadge, phaseLabel, publicationLabel, readinessBadge, serviceStateBadge, siteLabel } from '@/lib/labels';
 import { describeError } from '@/lib/messages';
+import { awaitingApproval } from '@/lib/modes';
 import { operationPath } from '@/lib/operations';
 
 import ActionSteps from '@/components/ActionSteps.vue';
@@ -276,12 +292,15 @@ watch(
 // a lookup after a reload), say so. After something the operator just did, follow it to the operation page;
 // when it was found in the background, only notify.
 const offRecorded = sw.onRecorded((op, source) => {
+    const pending =
+        op.mode === 'Emergency' ? 'KFM fences the source next, then waits for recovery-point approval.' : 'KFM has not verified the switchover yet.';
+    const what = op.mode === 'Emergency' ? 'Emergency failover request' : 'Request';
     const message =
         source === 'submit'
-            ? 'Request recorded. KFM has not verified the switchover yet.'
+            ? `${what} recorded. ${pending}`
             : source === 'lookup'
-              ? 'The earlier request was recorded. KFM has not verified the switchover yet.'
-              : 'Your earlier request was recorded.';
+              ? `The earlier ${what.toLowerCase()} was recorded. ${pending}`
+              : `Your earlier ${what.toLowerCase()} was recorded.`;
     announce(message);
     showToast({ message, durationSecs: 6 });
     void poller.refresh();

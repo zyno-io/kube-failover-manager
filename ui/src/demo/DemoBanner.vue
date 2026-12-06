@@ -25,7 +25,11 @@
                 <summary>What to try</summary>
                 <ul>
                     <li><strong>PostgreSQL</strong>: planned failover to the Failover site, then watch it reach verified success.</li>
-                    <li><strong>Redis</strong>: serving from Failover; run a failback to Primary.</li>
+                    <li>
+                        <strong>PostgreSQL, emergency</strong>: choose Emergency failover. It fences the source, records a recovery point and waits. The first
+                        approval is refused because the point was re-recorded; review the new point, approve it, and watch it finish.
+                    </li>
+                    <li><strong>Redis</strong>: serving from Failover; run a failback to Primary. Its emergency failback is configured but invalid, so only Planned is offered.</li>
                     <li><strong>SIPbridge</strong>: the first confirmation is rejected as stale (another change landed). Review and confirm again.</li>
                     <li><strong>RTPbridge</strong>: the first request is recorded but its response is lost. The outcome is looked up by request ID, never re-sent.</li>
                     <li><strong>JetStream</strong>: a switchover that halts at consumer verification.</li>

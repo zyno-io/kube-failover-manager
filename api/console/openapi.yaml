@@ -2,7 +2,11 @@ openapi: 3.0.3
 info:
   title: Kube Failover Manager Console API
   version: 1.0.0
-  description: Coordinator-local service state and operator-triggered planned handoffs.
+  description: |
+    Coordinator-local service state, operator-triggered planned handoffs, and emergency failovers with an
+    explicit recovery-point approval. The live HTTP adapter that serves this contract is implemented separately.
+    Every mutation requires the session cookie and a same-origin request; the adapter refuses cross-origin or
+    sessionless writes with 403 or 401.
 servers:
   - url: /
 security:
@@ -99,8 +103,15 @@ paths:
         '503': { $ref: '#/components/responses/Unavailable' }
     post:
       operationId: submitOperation
-      summary: Submit a planned handoff
-      description: Conditionally submit a planned handoff. A 202 receipt does not confirm writer or traffic activation.
+      summary: Submit a planned handoff or an emergency failover
+      description: |
+        Conditionally submit a planned handoff or an emergency failover. A 202 receipt does not confirm writer or
+        traffic activation. Both modes use the service's single operation slot, the same If-Match revision check
+        and the same request ID rules. The server derives the allowed target and mode from the authoritative
+        FailoverService and rechecks it here; a target or mode that is not currently allowed is refused with 409
+        `target-unavailable`. A request ID already recorded with a different target or mode is refused with 409
+        `request-id-conflict`. An Emergency operation fences the source, records a recovery point and then waits
+        for `approveRecoveryPoint` before it promotes.
       parameters:
         - name: If-Match
           in: header
@@ -113,7 +124,7 @@ paths:
             schema: { $ref: '#/components/schemas/OperationRequest' }
       responses:
         '200':
-          description: Readback of the operation matching this request ID and target
+          description: Readback of the operation matching this request ID, target and mode
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Operation' }
@@ -162,6 +173,76 @@ paths:
         '401': { $ref: '#/components/responses/NotSignedIn' }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/services/{namespace}/{name}/operations/{operationId}/recovery-approval:
+    parameters:
+      - $ref: '#/components/parameters/Namespace'
+      - $ref: '#/components/parameters/ServiceName'
+      - name: operationId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: approveRecoveryPoint
+      summary: Approve the recorded recovery point of an emergency failover
+      description: |
+        Operator only. Conditionally approves the exact recovery point recorded by an active Emergency operation of
+        this service. If-Match carries the operation `revision` the operator reviewed; `recoveryPointId` must equal
+        the pending `emergencyRecovery.id`.
+
+        The adapter maps the opaque operation ID to the accepted CRD operation token, which is never exposed, and
+        writes `spec.emergencyApproval {operationToken, recoveryPointID}` with a resourceVersion precondition, only
+        while that exact point is recorded in `status.transition.emergencyRecovery` without `approvedAt`. The
+        controller then rechecks the fence, promotes, verifies and publishes.
+
+        Idempotent: repeating an approval of the same point answers 200 with the current operation. A 202 or 200
+        response does not mean the controller applied the approval; `emergencyRecovery.approvedAt` and the
+        operation state report that. A changed point or revision, a malformed recorded point, or an operation that
+        is not waiting for approval is refused, and nothing is written.
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          description: The operation `revision` reviewed by the operator, including quotes.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecoveryApprovalRequest' }
+      responses:
+        '200':
+          description: This exact recovery point was already approved; current operation readback
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operation' }
+        '202':
+          description: The approval was recorded on the authoritative profile; the controller has not necessarily applied it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operation' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: |
+            `recovery-point-mismatch` (the pending point differs from `recoveryPointId`), `recovery-point-invalid`
+            (the recorded point is malformed), or `not-awaiting-approval` (the operation is not an active Emergency
+            operation waiting for this approval)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '412':
+          description: The reviewed operation revision has changed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '428':
+          description: If-Match is required
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 components:
   securitySchemes:
     sessionCookie:
@@ -201,7 +282,7 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
     Conflict:
-      description: A pending operation, ineligible target, or request ID conflict prevents submission
+      description: A pending operation, an ineligible target or mode, or a request ID conflict prevents submission
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -233,15 +314,23 @@ components:
     Phase:
       type: string
       enum: [ExecutingPreActions, UpdatingResources, FlushingConnections, ExecutingPostActions]
+    RequestMode:
+      type: string
+      enum: [Planned, Emergency]
+      description: A mode an operator can request through this API.
     Capability:
       type: object
       required: [target, allowed]
+      description: Whether one target can be requested in one mode now, as derived by the server from the authoritative FailoverService.
       properties:
         target: { $ref: '#/components/schemas/Site' }
         allowed: { type: boolean }
         reason:
           type: string
-          enum: [ReadOnly, UnsupportedProfile, Busy, NotReady, AlreadyActive, StateUnverified]
+          description: |
+            Why `allowed` is false. `NotConfigured`: the target is not in the profile's emergency targets.
+            `ConfigurationInvalid`: the emergency Jobs or publishing for this target are not valid.
+          enum: [ReadOnly, UnsupportedProfile, Busy, NotReady, AlreadyActive, StateUnverified, NotConfigured, ConfigurationInvalid]
     SiteObservation:
       type: object
       required: [site, readiness]
@@ -280,6 +369,16 @@ components:
           items: { $ref: '#/components/schemas/SiteObservation' }
         plannedTargets:
           type: array
+          description: Planned-mode capability per target.
+          items: { $ref: '#/components/schemas/Capability' }
+        emergencyTargets:
+          type: array
+          description: |
+            Emergency-mode capability per target. Lists only targets configured in `spec.emergency.targets`; an
+            absent or empty list means the profile offers planned handoffs only. `allowed` also requires valid
+            emergency Jobs and publishing, the coordinator at the recovery (target) site, local publication, and a
+            clear operation slot, including peer-alias catch-up state. It never depends on the source API or source
+            site readiness.
           items: { $ref: '#/components/schemas/Capability' }
     ServiceList:
       type: object
@@ -294,9 +393,44 @@ components:
       additionalProperties: false
       required: [requestId, mode, target]
       properties:
-        requestId: { type: string, format: uuid }
-        mode: { type: string, enum: [Planned] }
+        requestId:
+          type: string
+          format: uuid
+          description: A new UUID for each operator intent. Never reused for a different target or mode.
+        mode: { $ref: '#/components/schemas/RequestMode' }
         target: { $ref: '#/components/schemas/Site' }
+    RecoveryPoint:
+      type: object
+      required: [id, position, possibleDataLoss]
+      description: The recovery point an Emergency operation recorded after fencing the source (`status.transition.emergencyRecovery`).
+      properties:
+        id: { type: string, minLength: 1, maxLength: 253 }
+        position:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: The exact durable position promotion will start from, as reported by the controller.
+        possibleDataLoss:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: |
+            Required nonempty disclosure (`emergencyRecovery.possibleDataLoss`) of the data loss the operator accepts by
+            approving this point. The console shows it verbatim. It is never empty; there is no zero-loss form.
+        approvedAt:
+          type: string
+          format: date-time
+          description: When the controller observed a matching approval. Absent while approval is pending.
+    RecoveryApprovalRequest:
+      type: object
+      additionalProperties: false
+      required: [recoveryPointId]
+      properties:
+        recoveryPointId:
+          type: string
+          minLength: 1
+          maxLength: 253
+          description: Must equal the operation's pending `emergencyRecovery.id`.
     Action:
       type: object
       required: [label, phase, state]
@@ -323,6 +457,13 @@ components:
         completedAt: { type: string, format: date-time }
         activeGenerationBefore: { type: integer, minimum: 0 }
         activeGenerationAfter: { type: integer, minimum: 0 }
+        revision:
+          type: string
+          description: Strong operation revision, including quotes, present while the operation holds the service's slot. Send it unchanged in If-Match to `approveRecoveryPoint`.
+        emergencyRecovery:
+          allOf:
+            - $ref: '#/components/schemas/RecoveryPoint'
+          description: Emergency operations only, once the source is fenced and the recovery point is recorded.
         actions:
           type: array
           items: { $ref: '#/components/schemas/Action' }
@@ -343,5 +484,18 @@ components:
         status: { type: integer }
         code:
           type: string
-          enum: [invalid-request, session-expired, forbidden, not-found, busy, target-unavailable, request-id-conflict, stale-revision, confirmation-required, coordinator-unavailable]
+          enum:
+            - invalid-request
+            - session-expired
+            - forbidden
+            - not-found
+            - busy
+            - target-unavailable
+            - request-id-conflict
+            - stale-revision
+            - confirmation-required
+            - coordinator-unavailable
+            - recovery-point-mismatch
+            - recovery-point-invalid
+            - not-awaiting-approval
         detail: { type: string }

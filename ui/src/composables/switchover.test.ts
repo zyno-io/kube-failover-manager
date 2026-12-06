@@ -68,7 +68,7 @@ beforeEach(() => {
 describe('planned switchover submission', () => {
     it('sends one conditional POST with the reviewed revision unchanged', async () => {
         const fake = install();
-        fake.submit.mockResolvedValue({ status: 202, operation: op('x') });
+        fake.submit.mockImplementation(async (_ns: string, _n: string, args: { body: { requestId: string } }) => ({ status: 202, operation: op(args.body.requestId) }));
         const sw = ready();
 
         const result = await sw.submit();
@@ -79,7 +79,7 @@ describe('planned switchover submission', () => {
         expect(args.ifMatch).toBe('"r1"');
         expect(args.body).toMatchObject({ mode: 'Planned', target: 'Failover' });
         expect(args.body.requestId).toMatch(/^[0-9a-f-]{36}$/);
-        expect(result?.id).toBe('x');
+        expect(result?.id).toBe(args.body.requestId);
         expect(sw.state.intent).toBeNull();
         expect(sw.state.open).toBe(false);
     });
@@ -87,7 +87,9 @@ describe('planned switchover submission', () => {
     it('blocks a second submission while the first is pending, even on a synchronous double click', async () => {
         const fake = install();
         let finish!: (v: unknown) => void;
-        fake.submit.mockReturnValue(new Promise(r => (finish = r)));
+        fake.submit.mockImplementation(
+            (_ns: string, _n: string, args: { body: { requestId: string } }) => new Promise(r => (finish = () => r({ status: 202, operation: op(args.body.requestId) })))
+        );
         const sw = ready();
 
         const first = sw.submit();
@@ -98,14 +100,16 @@ describe('planned switchover submission', () => {
         sw.close(); // cannot dismiss a request in flight
         expect(sw.state.open).toBe(true);
 
-        finish({ status: 202, operation: op('x') });
+        finish(undefined);
         await first;
         expect(fake.submit).toHaveBeenCalledTimes(1);
     });
 
     it('handles 412 by requiring a refreshed review and a fresh confirmation, with a new request ID', async () => {
         const fake = install();
-        fake.submit.mockRejectedValueOnce(refusal(412)).mockResolvedValue({ status: 202, operation: op('y') });
+        fake.submit
+            .mockRejectedValueOnce(refusal(412))
+            .mockImplementation(async (_ns: string, _n: string, args: { body: { requestId: string } }) => ({ status: 202, operation: op(args.body.requestId) }));
         const sw = ready();
 
         expect(await sw.submit()).toBeNull();
@@ -128,8 +132,8 @@ describe('planned switchover submission', () => {
 
         sw.state.acknowledged = true;
         const operation = await sw.submit();
-        expect(operation?.id).toBe('y');
         const second = fake.submit.mock.calls[1]![2];
+        expect(operation?.id).toBe(second.body.requestId);
         expect(second.ifMatch).toBe('"r2"');
         expect(second.body.requestId).not.toBe(firstId);
     });
@@ -223,5 +227,131 @@ describe('planned switchover submission', () => {
         expect(sw.confirmBlock.value).toMatch(/read-only/i);
         expect(await sw.submit()).toBeNull();
         expect(fake.submit).not.toHaveBeenCalled();
+    });
+});
+
+describe('switchover modes', () => {
+    const emergencyService = (over: Partial<Service> = {}) =>
+        service({
+            emergencyTargets: [
+                { target: 'Failover', allowed: true },
+                { target: 'Primary', allowed: false, reason: 'AlreadyActive' }
+            ],
+            ...over
+        });
+
+    it('keeps the simple planned flow for a planned-only profile: Planned is preselected', () => {
+        install();
+        const sw = ready();
+        expect(sw.choices.value).toEqual(['Planned']);
+        expect(sw.plannedOnly.value).toBe(true);
+        expect(sw.state.mode).toBe('Planned');
+        expect(sw.state.modeAuto).toBe(true);
+        expect(sw.confirmBlock.value).toBeNull();
+        sw.setMode('Emergency'); // not eligible: ignored
+        expect(sw.state.mode).toBe('Planned');
+    });
+
+    it('offers only server-eligible modes and preselects nothing when Emergency is eligible', async () => {
+        const fake = install();
+        const sw = ready(createSwitchover(NS, NAME), emergencyService());
+        expect(sw.choices.value).toEqual(['Planned', 'Emergency']);
+        expect(sw.state.mode).toBeNull();
+        expect(sw.confirmBlock.value).toMatch(/Choose planned or emergency/);
+        expect(await sw.submit()).toBeNull();
+        expect(fake.submit).not.toHaveBeenCalled();
+    });
+
+    it('offers Emergency alone when Planned is not eligible, still without preselecting it', () => {
+        install();
+        const svc = emergencyService({ plannedTargets: [{ target: 'Failover', allowed: false, reason: 'NotReady' }] });
+        const sw = ready(createSwitchover(NS, NAME), svc);
+        expect(sw.choices.value).toEqual(['Emergency']);
+        expect(sw.state.mode).toBeNull();
+        sw.setMode('Planned');
+        expect(sw.state.mode).toBeNull();
+        sw.setMode('Emergency');
+        expect(sw.state.mode).toBe('Emergency');
+    });
+
+    it('carries the chosen Emergency mode in the request body and the retained intent', async () => {
+        const fake = install();
+        fake.submit.mockImplementation(async (_ns: string, _n: string, args: { body: { requestId: string } }) => ({
+            status: 202,
+            operation: op(args.body.requestId, { mode: 'Emergency' })
+        }));
+        const sw = ready(createSwitchover(NS, NAME), emergencyService());
+        sw.setMode('Emergency');
+        expect(sw.confirmBlock.value).toBeNull();
+
+        const result = await sw.submit();
+        expect(fake.submit).toHaveBeenCalledTimes(1);
+        expect(fake.submit.mock.calls[0]![2].body).toMatchObject({ mode: 'Emergency', target: 'Failover' });
+        expect(result?.mode).toBe('Emergency');
+    });
+
+    it('blocks confirmation when the chosen mode stops being eligible', () => {
+        install();
+        const sw = ready(createSwitchover(NS, NAME), emergencyService());
+        sw.setMode('Emergency');
+        sw.sync(emergencyService({ emergencyTargets: [{ target: 'Failover', allowed: false, reason: 'StateUnverified' }] }), false);
+        expect(sw.state.mode).toBe('Emergency');
+        expect(sw.confirmBlock.value).toMatch(/Emergency failover to this target is no longer available/);
+    });
+
+    it('drops an automatic Planned choice when Emergency becomes eligible, so the operator must choose', () => {
+        install();
+        const sw = ready();
+        expect(sw.state.modeAuto).toBe(true);
+        sw.sync(emergencyService(), false);
+        expect(sw.state.mode).toBeNull();
+        expect(sw.confirmBlock.value).toMatch(/Choose planned or emergency/);
+    });
+
+    it('never treats an operation with a different mode as this request: it keeps the ID and does not re-POST', async () => {
+        const fake = install();
+        const sw = ready(createSwitchover(NS, NAME), emergencyService());
+        sw.setMode('Emergency');
+        fake.submit.mockImplementation(async (_ns: string, _n: string, args: { body: { requestId: string } }) => ({
+            status: 200,
+            operation: op(args.body.requestId, { mode: 'Planned' })
+        }));
+
+        expect(await sw.submit()).toBeNull();
+        expect(sw.state.step).toBe('unknown');
+        expect(sw.state.intent?.mode).toBe('Emergency');
+        expect(sw.state.lookup).toBe('failed');
+        expect(sw.state.lookupError?.title).toMatch(/does not match/);
+        expect(fake.get).not.toHaveBeenCalled();
+
+        // A lookup that returns the same ID with another mode is not a match either.
+        fake.get.mockResolvedValue(op(sw.state.intent!.requestId, { mode: 'Planned' }));
+        expect(await sw.check()).toBeNull();
+        expect(sw.state.intent).not.toBeNull();
+        expect(sw.observe([op(sw.state.intent!.requestId, { mode: 'Planned' })])).toBeNull();
+        expect(fake.submit).toHaveBeenCalledTimes(1);
+    });
+
+    it('uses a new request ID for every confirmation, so an ID is never reused for another mode', async () => {
+        const fake = install();
+        fake.submit.mockRejectedValueOnce(refusal(409)).mockResolvedValue({ status: 202, operation: op('p') });
+        const sw = ready(createSwitchover(NS, NAME), emergencyService());
+        sw.setMode('Emergency');
+        await sw.submit();
+        sw.setMode('Planned');
+        fake.submit.mockImplementation(async (_ns: string, _n: string, args: { body: { requestId: string } }) => ({ status: 202, operation: op(args.body.requestId) }));
+        await sw.submit();
+        const [a, b] = fake.submit.mock.calls.map(c => c[2].body);
+        expect(a).toMatchObject({ mode: 'Emergency' });
+        expect(b).toMatchObject({ mode: 'Planned' });
+        expect(a.requestId).not.toBe(b.requestId);
+    });
+
+    it('restores a saved intent without a mode as Planned', () => {
+        const fake = install();
+        fake.get.mockReturnValue(new Promise(() => {}));
+        sessionStorage.setItem(`kfm:request:demo:${NS}/${NAME}`, JSON.stringify({ requestId: 'r', namespace: NS, name: NAME, target: 'Failover', revision: '"r1"', startedAt: 1 }));
+        const sw = createSwitchover(NS, NAME);
+        expect(sw.state.intent?.mode).toBe('Planned');
     });
 });

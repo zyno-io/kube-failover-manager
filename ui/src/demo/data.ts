@@ -1,6 +1,6 @@
 // LOCAL DEMO DATA. Invented services and results, used only by builds made with `--mode demo`.
 // Nothing here represents real infrastructure, and a normal build never contains this file.
-import type { Action, Operation, OperationMode, Phase, Publication, Readiness, Site } from '@/api/types';
+import type { Action, Operation, OperationMode, Phase, Publication, Readiness, RequestMode, Site } from '@/api/types';
 
 export interface SimStep {
     phase: Phase;
@@ -11,10 +11,27 @@ export interface SimStep {
     ms: number;
 }
 
-export type Quirk = 'stale-once' | 'lost-response-once' | 'halt-at-verify';
+/**
+ * - stale-once: the first planned confirmation is refused as stale.
+ * - lost-response-once: the first planned submission is recorded but its response is lost.
+ * - halt-at-verify: planned switchovers halt at the last verification.
+ * - point-moves-once: the first recovery-point approval finds the point re-recorded, so the reviewed evidence is stale.
+ */
+export type Quirk = 'stale-once' | 'lost-response-once' | 'halt-at-verify' | 'point-moves-once';
+
+/** The recorded recovery point of a simulated Emergency operation and the step that waits for its approval. */
+export interface SimRecovery {
+    /** Index of the step that waits for approval. The point is recorded once that step starts. */
+    gateAt: number;
+    id: string;
+    position: string;
+    possibleDataLoss: string;
+    approvedAt: number | null;
+}
 
 export interface SimLive {
     id: string;
+    mode: RequestMode;
     target: Site;
     requestedAt: number;
     startAt: number;
@@ -22,9 +39,21 @@ export interface SimLive {
     /** Index of the step whose verification fails and halts the operation. */
     haltAt?: number;
     generationBefore: number;
+    recovery?: SimRecovery;
+    /** Operation revision counter and the signature it was last bumped for. */
+    rev: number;
+    sig: string;
+}
+
+/** Emergency configuration of a simulated profile: its `spec.emergency.targets` and whether its Jobs and publishing are valid. */
+export interface SimEmergency {
+    targets: Site[];
+    valid: boolean;
 }
 
 export interface SimService {
+    /** Plan key: which simulated system this profile drives. */
+    key: string;
     namespace: string;
     name: string;
     label: string;
@@ -42,6 +71,8 @@ export interface SimService {
     sig: string;
     /** Plan for a planned switchover to `target`. */
     plan(target: Site): SimStep[];
+    /** Absent for planned-only profiles. */
+    emergency?: SimEmergency;
 }
 
 const SEC = 1000;
@@ -103,6 +134,38 @@ const PLANS: Record<string, (t: Site) => SimStep[]> = {
             [POST, 'Verify RTPbridge discovery', 'The active alias resolves to the intended ready media pool.']
         ])
 };
+
+/** Emergency plans. The step at EMERGENCY_GATE waits until an operator approves the recorded recovery point. */
+const EMERGENCY_PLANS: Record<string, (t: Site) => SimStep[]> = {
+    postgresql: t =>
+        steps([
+            [PRE, `Fence the ${site(t === 'Primary' ? 'Failover' : 'Primary')} writer`, 'The former writer is fenced. Pooled and direct client paths are closed.'],
+            [PRE, 'Record the recovery point', `The ${site(t)} replica reported its last durable WAL position.`],
+            [PRE, 'Wait for recovery-point approval', 'An operator approved the exact recorded recovery point.'],
+            [PRE, 'Recheck the fence', 'The former writer is still fenced.'],
+            [PRE, `Promote the ${site(t)} writer at the recovery point`, 'CloudNativePG promoted the replica at the approved position.'],
+            [RES, 'Publish both PostgreSQL aliases', `The pooled and direct aliases now select the ${site(t)} site.`],
+            [POST, 'Verify writes on the new writer', `A committed test marker is readable on the ${site(t)} writer.`]
+        ])
+};
+const EMERGENCY_GATE = 2;
+
+/** The step list of an Emergency operation and its pending recovery point, for a profile with an emergency plan. */
+export function emergencyPlan(key: string, id: string, target: Site): { steps: SimStep[]; recovery: SimRecovery } | null {
+    const plan = EMERGENCY_PLANS[key];
+    if (!plan) return null;
+    return { steps: plan(target), recovery: { gateAt: EMERGENCY_GATE, ...recoveryPoint(id, 1), approvedAt: null } };
+}
+
+/** The n-th recovery point recorded for an operation. Positions are invented WAL locations. */
+export function recoveryPoint(operationId: string, n: number): { id: string; position: string; possibleDataLoss: string } {
+    const positions = ['0/5D3A9F8', '0/5D3B120', '0/5D3C4E0'];
+    return {
+        id: `rp-${operationId.slice(0, 8)}-${n}`,
+        position: positions[(n - 1) % positions.length]!,
+        possibleDataLoss: 'Writes the fenced source acknowledged after this position may be lost.'
+    };
+}
 
 /** Deterministic v4-shaped UUID from a seed, so demo history IDs are stable. */
 export function uuidFrom(seed: string): string {
@@ -209,8 +272,10 @@ export function buildServices(now: number): SimService[] {
         generation: number,
         readiness: Record<Site, Readiness>,
         historyCount: number,
-        quirk?: Quirk
+        quirk?: Quirk,
+        emergency?: SimEmergency
     ): SimService => ({
+        key,
         namespace,
         name,
         label,
@@ -225,13 +290,16 @@ export function buildServices(now: number): SimService[] {
         quirkUsed: false,
         rev: 1,
         sig: '',
-        plan: t => PLANS[key]!(t)
+        plan: t => PLANS[key]!(t),
+        ...(emergency ? { emergency: { targets: [...emergency.targets], valid: emergency.valid } } : {})
     });
 
     const ready: Record<Site, Readiness> = { Primary: 'Ready', Failover: 'Ready' };
-    const postgres = mk('postgresql', 'data', 'postgresql', 'PostgreSQL', 'ExternalName', 'Primary', 14, ready, 34);
+    // PostgreSQL offers Emergency in the failover direction; the first approval finds its recovery point re-recorded.
+    const postgres = mk('postgresql', 'data', 'postgresql', 'PostgreSQL', 'ExternalName', 'Primary', 14, ready, 34, 'point-moves-once', { targets: ['Failover'], valid: true });
     const pxc = mk('pxc', 'data', 'pxc', 'PXC', 'ExternalName', 'Primary', 7, { Primary: 'Ready', Failover: 'NotReady' }, 5);
-    const redis = mk('redis', 'cache', 'redis', 'Redis', 'ExternalName', 'Failover', 9, ready, 4);
+    // Redis lists an emergency target whose Jobs are not valid, so the server reports Emergency as unavailable.
+    const redis = mk('redis', 'cache', 'redis', 'Redis', 'ExternalName', 'Failover', 9, ready, 4, undefined, { targets: ['Primary'], valid: false });
     const jetstream = mk('jetstream', 'messaging', 'jetstream', 'JetStream', 'ExternalName', 'Primary', 21, ready, 6, 'halt-at-verify');
     const sipbridge = mk('sipbridge', 'voice', 'sipbridge', 'SIPbridge', 'External', 'Primary', 5, ready, 3, 'stale-once');
     const rtpbridge = mk('rtpbridge', 'voice', 'rtpbridge', 'RTPbridge', 'ExternalName', 'Primary', 12, ready, 4, 'lost-response-once');
@@ -240,7 +308,18 @@ export function buildServices(now: number): SimService[] {
     const pxcPlan = pxc.plan('Failover');
     const pxcHaltAt = pxcPlan.length - 2;
     pxcPlan[pxcHaltAt] = { ...pxcPlan[pxcHaltAt]!, failSummary: failSummaryFor('pxc') };
-    pxc.live = { id: uuidFrom('data/pxc/halted'), target: 'Failover', requestedAt: now - 14 * MIN, startAt: now - 14 * MIN + 2 * SEC, steps: pxcPlan, haltAt: pxcHaltAt, generationBefore: 7 };
+    pxc.live = {
+        id: uuidFrom('data/pxc/halted'),
+        mode: 'Planned',
+        target: 'Failover',
+        requestedAt: now - 14 * MIN,
+        startAt: now - 14 * MIN + 2 * SEC,
+        steps: pxcPlan,
+        haltAt: pxcHaltAt,
+        generationBefore: 7,
+        rev: 1,
+        sig: ''
+    };
 
     return [postgres, pxc, redis, jetstream, sipbridge, rtpbridge];
 }

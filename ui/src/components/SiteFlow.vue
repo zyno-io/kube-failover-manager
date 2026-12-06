@@ -36,6 +36,7 @@ import { computed } from 'vue';
 
 import type { Operation, OperationState, Service, Site } from '@/api/types';
 import { operationStateBadge, phaseLabel } from '@/lib/labels';
+import { awaitingApproval } from '@/lib/modes';
 
 import AppIcon from './AppIcon.vue';
 import SiteTag from './SiteTag.vue';
@@ -55,6 +56,7 @@ const requestedDetail = computed(() => {
         case 'Queued':
             return 'Recorded. The controller has not started it. A receipt is not confirmation.';
         case 'Running':
+            if (awaitingApproval(props.operation)) return 'Emergency failover waiting for recovery-point approval. The source is fenced and nothing is promoted until an operator approves.';
             return `In progress${phase}. DNS can move before the new writer and admission gates are verified, so the verified site stays unchanged until then.`;
         case 'Halted':
             return `Halted${phase}. The verified site is unchanged. This console cannot resume or cancel it.`;

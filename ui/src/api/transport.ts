@@ -1,4 +1,4 @@
-import type { Operation, OperationPage, OperationRequest, Service, ServiceList, Session } from './types';
+import type { Operation, OperationPage, OperationRequest, RecoveryApprovalRequest, Service, ServiceList, Session } from './types';
 
 export interface ReadOptions {
     signal?: AbortSignal;
@@ -9,6 +9,15 @@ export interface SubmitResult {
     status: 200 | 202;
     operation: Operation;
     location?: string;
+}
+
+export interface ApprovalResult {
+    /**
+     * 202: the approval was recorded on the profile. 200: this exact point was already approved. Neither means the
+     * controller applied it; `operation.emergencyRecovery.approvedAt` reports that.
+     */
+    status: 200 | 202;
+    operation: Operation;
 }
 
 /**
@@ -28,4 +37,12 @@ export interface ConsoleTransport {
     getOperation(namespace: string, name: string, operationId: string, o?: ReadOptions): Promise<Operation>;
     /** A single conditional write. Callers must never invoke this again without an explicit user action. */
     submitOperation(namespace: string, name: string, args: { ifMatch: string; body: OperationRequest }, o?: ReadOptions): Promise<SubmitResult>;
+    /** A single conditional write of an exact recovery-point approval. Never retried without a fresh read and confirmation. */
+    approveRecoveryPoint(
+        namespace: string,
+        name: string,
+        operationId: string,
+        args: { ifMatch: string; body: RecoveryApprovalRequest },
+        o?: ReadOptions
+    ): Promise<ApprovalResult>;
 }

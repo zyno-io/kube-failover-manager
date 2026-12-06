@@ -2,25 +2,31 @@ import { computed, reactive } from 'vue';
 
 import { isDemo, transport } from '@/api';
 import { ApiError, isDefinitiveRefusal } from '@/api/errors';
-import type { Capability, Operation, Service, Site } from '@/api/types';
+import type { Capability, Operation, RequestMode, Service, Site } from '@/api/types';
 import { type ErrorDescription, describeError } from '@/lib/messages';
+import { capabilitiesFor, eligibleModes, isRequestMode } from '@/lib/modes';
 import { newRequestId } from '@/lib/uuid';
 
 import { auth, notifyUnauthorized } from './auth';
 
 /**
- * One planned-switchover intent: the request UUID, generated when the operator confirms. It is kept
- * through any ambiguous outcome (so the outcome can be looked up by that ID) and dropped only when
- * the server accepted it, definitively refused it, or the operator dismisses it.
+ * One switchover intent: the request UUID, generated when the operator confirms, bound to one target and
+ * one mode. It is kept through any ambiguous outcome (so the outcome can be looked up by that ID) and
+ * dropped only when the server accepted it, definitively refused it, or the operator dismisses it. A new
+ * confirmation always gets a new ID, so an ID is never reused for a different target or mode.
  */
 export interface Intent {
     requestId: string;
     namespace: string;
     name: string;
     target: Site;
+    mode: RequestMode;
     revision: string;
     startedAt: number;
 }
+
+/** The recorded operation is the one this intent asked for: same ID, target and mode. */
+export const matchesIntent = (op: Operation, intent: Intent): boolean => op.id === intent.requestId && op.target === intent.target && op.mode === intent.mode;
 
 /**
  * How a request was found to be recorded: the POST itself, a lookup that followed an unknown outcome,
@@ -38,6 +44,10 @@ export interface SwitchoverState {
      */
     step: 'idle' | 'review' | 'submitting' | 'unknown';
     target: Site | null;
+    /** The mode the operator chose. Null until chosen whenever Emergency is among the eligible modes. */
+    mode: RequestMode | null;
+    /** Planned was preselected because it was the only eligible mode (the simple planned flow). */
+    modeAuto: boolean;
     /** The service as the operator reviewed it. Its revision is what is sent, unchanged, in If-Match. */
     snapshot: Service | null;
     /** The service changed after review (or a 412 said so): the operator must look again and acknowledge. */
@@ -60,8 +70,11 @@ const storageKey = (ns: string, name: string) => `kfm:request:${isDemo ? 'demo' 
 function loadIntent(ns: string, name: string): Intent | null {
     try {
         const raw = sessionStorage.getItem(storageKey(ns, name));
-        const v = raw ? (JSON.parse(raw) as Intent) : null;
-        return v && typeof v.requestId === 'string' && (v.target === 'Primary' || v.target === 'Failover') ? v : null;
+        const v = raw ? (JSON.parse(raw) as Partial<Intent>) : null;
+        if (!v || typeof v.requestId !== 'string' || (v.target !== 'Primary' && v.target !== 'Failover')) return null;
+        // Intents saved before modes existed were all Planned.
+        const mode = v.mode === undefined ? 'Planned' : v.mode;
+        return isRequestMode(mode) ? ({ ...v, mode } as Intent) : null;
     } catch {
         return null;
     }
@@ -81,6 +94,8 @@ export function createSwitchover(namespace: string, name: string) {
         open: false,
         step: 'idle',
         target: null,
+        mode: null,
+        modeAuto: false,
         snapshot: null,
         changed: false,
         acknowledged: false,
@@ -99,7 +114,15 @@ export function createSwitchover(namespace: string, name: string) {
     let sending = false;
     let checking = false;
 
-    const capability = computed<Capability | undefined>(() => state.live?.plannedTargets.find(c => c.target === state.target));
+    const capability = computed<Capability | undefined>(() =>
+        state.live && state.mode ? capabilitiesFor(state.live, state.mode).find(c => c.target === state.target) : undefined
+    );
+
+    /** The modes the server reports as allowed now for the reviewed target. Only these are offered. */
+    const choices = computed<RequestMode[]>(() => eligibleModes(state.live ?? state.snapshot, state.target));
+
+    /** True for the simple planned flow: Planned is the only eligible mode, so there is nothing to choose. */
+    const plannedOnly = computed(() => choices.value.length === 1 && choices.value[0] === 'Planned');
 
     /** Why confirmation is unavailable right now, in plain words; null when it may proceed. */
     const confirmBlock = computed<string | null>(() => {
@@ -107,7 +130,10 @@ export function createSwitchover(namespace: string, name: string) {
         if (auth.session?.user.role !== 'Operator') return 'Your account is read-only.';
         if (state.stale || !state.live) return 'Waiting for a fresh read of the service. Submissions are disabled while data is stale.';
         if (state.awaitingRefresh) return 'Refreshing the service before you can confirm again.';
-        if (!capability.value?.allowed) return 'This target is no longer available for this service.';
+        if (!state.mode) return choices.value.length ? 'Choose planned or emergency failover.' : 'This target is no longer available for this service.';
+        if (!capability.value?.allowed) {
+            return state.mode === 'Emergency' ? 'Emergency failover to this target is no longer available for this service.' : 'This target is no longer available for this service.';
+        }
         if (state.changed && !state.acknowledged) return 'Review the updated details and tick the box to confirm again.';
         return null;
     });
@@ -118,6 +144,8 @@ export function createSwitchover(namespace: string, name: string) {
         state.open = false;
         state.step = state.intent ? 'unknown' : 'idle';
         state.target = null;
+        state.mode = null;
+        state.modeAuto = false;
         state.snapshot = null;
         state.changed = false;
         state.acknowledged = false;
@@ -162,10 +190,22 @@ export function createSwitchover(namespace: string, name: string) {
         state.step = 'review';
         state.target = target;
         state.snapshot = service;
+        // Planned-only choices keep the simple planned flow. Whenever Emergency is eligible, nothing is preselected:
+        // the operator picks the mode explicitly.
+        const eligible = eligibleModes(service, target);
+        state.mode = eligible.length === 1 && eligible[0] === 'Planned' ? 'Planned' : null;
+        state.modeAuto = state.mode !== null;
         state.changed = false;
         state.acknowledged = false;
         state.awaitingRefresh = false;
         state.error = null;
+    }
+
+    /** An explicit mode choice. Only a mode the server currently reports as eligible can be chosen. */
+    function setMode(mode: RequestMode) {
+        if (state.step !== 'review' || !choices.value.includes(mode)) return;
+        state.mode = mode;
+        state.modeAuto = false;
     }
 
     function close() {
@@ -184,6 +224,14 @@ export function createSwitchover(namespace: string, name: string) {
                 state.acknowledged = false;
                 state.awaitingRefresh = false;
             }
+            // A preselected Planned stands only while Planned is the sole eligible mode; Emergency is never preselected.
+            if (state.modeAuto && !plannedOnly.value) {
+                state.mode = null;
+                state.modeAuto = false;
+            } else if (!state.mode && plannedOnly.value) {
+                state.mode = 'Planned';
+                state.modeAuto = true;
+            }
         }
     }
 
@@ -192,20 +240,27 @@ export function createSwitchover(namespace: string, name: string) {
      * called from an explicit confirm click and never retried: an unknown outcome is looked up by GET instead.
      */
     async function submit(): Promise<Operation | null> {
-        if (sending || state.step !== 'review' || confirmBlock.value !== null || !state.snapshot || !state.target) return null;
+        if (sending || state.step !== 'review' || confirmBlock.value !== null || !state.snapshot || !state.target || !state.mode) return null;
         sending = true;
-        const { snapshot, target } = state;
-        const intent: Intent = { requestId: newRequestId(), namespace, name, target, revision: snapshot.revision, startedAt: Date.now() };
+        const { snapshot, target, mode } = state;
+        const intent: Intent = { requestId: newRequestId(), namespace, name, target, mode, revision: snapshot.revision, startedAt: Date.now() };
         state.step = 'submitting';
         state.error = null;
         // Persist before sending so a reload mid-flight still knows which ID to look up.
         setIntent(intent);
         try {
-            const result = await transport().submitOperation(
-                namespace,
-                name,
-                { ifMatch: snapshot.revision, body: { requestId: intent.requestId, mode: 'Planned', target } }
-            );
+            const result = await transport().submitOperation(namespace, name, {
+                ifMatch: snapshot.revision,
+                body: { requestId: intent.requestId, mode, target }
+            });
+            if (!matchesIntent(result.operation, intent)) {
+                // Never treat a different target or mode as this request. Keep the ID and let the operator look it up.
+                state.step = 'unknown';
+                state.error = null;
+                state.lookup = 'failed';
+                state.lookupError = mismatch;
+                return null;
+            }
             recorded(result.operation, 'submit');
             return result.operation;
         } catch (e) {
@@ -234,9 +289,15 @@ export function createSwitchover(namespace: string, name: string) {
             return null;
         } finally {
             sending = false;
-            if (state.step === 'unknown' && state.intent) void check();
+            if (state.step === 'unknown' && state.intent && state.lookup === 'idle') void check();
         }
     }
+
+    const mismatch: ErrorDescription = {
+        title: 'The recorded operation does not match this request.',
+        message: 'Its target or mode differs from what you confirmed. Open the operation history to see what is recorded for this service.',
+        transient: false
+    };
 
     /** Look up the retained request ID. A read, safe to repeat. */
     async function check(source: RecordedSource = 'lookup'): Promise<Operation | null> {
@@ -249,16 +310,12 @@ export function createSwitchover(namespace: string, name: string) {
         try {
             const op = await transport().getOperation(namespace, name, intent.requestId);
             if (state.intent?.requestId !== intent.requestId) return null;
-            if (op.id === intent.requestId && op.target === intent.target) {
+            if (matchesIntent(op, intent)) {
                 recorded(op, source);
                 return op;
             }
             state.lookup = 'failed';
-            state.lookupError = {
-                title: 'The recorded operation does not match this request.',
-                message: 'Open the operation history to see what is recorded for this service.',
-                transient: false
-            };
+            state.lookupError = mismatch;
             return null;
         } catch (e) {
             if (state.intent?.requestId !== intent.requestId) return null;
@@ -283,7 +340,7 @@ export function createSwitchover(namespace: string, name: string) {
     function observe(ops: readonly Operation[]): Operation | null {
         const intent = state.intent;
         if (!intent || state.step === 'submitting') return null;
-        const match = ops.find(o => o.id === intent.requestId && o.target === intent.target);
+        const match = ops.find(o => matchesIntent(o, intent));
         if (!match) return null;
         recorded(match, 'history');
         return match;
@@ -303,7 +360,7 @@ export function createSwitchover(namespace: string, name: string) {
         void check('restore');
     }
 
-    return { state, capability, confirmBlock, locked, open, close, sync, submit, check, observe, dismissUnresolved, onRecorded };
+    return { state, capability, choices, plannedOnly, confirmBlock, locked, open, setMode, close, sync, submit, check, observe, dismissUnresolved, onRecorded };
 }
 
 export type Switchover = ReturnType<typeof createSwitchover>;

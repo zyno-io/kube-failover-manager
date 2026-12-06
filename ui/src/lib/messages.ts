@@ -14,11 +14,14 @@ const BY_CODE: Record<ProblemCode, { title: string; message: string; transient: 
     forbidden: { title: 'Not permitted.', message: 'Your role or the request origin is not allowed to do this. Nothing was changed.', transient: false },
     'not-found': { title: 'Not found.', message: 'It does not exist, or it is outside your authorized inventory.', transient: false },
     busy: { title: 'Another operation is pending.', message: 'Only one operation can hold a service at a time. Nothing was changed.', transient: false },
-    'target-unavailable': { title: 'That target is not available.', message: 'The service is not eligible for this switchover right now. Nothing was changed.', transient: false },
+    'target-unavailable': { title: 'That target is not available.', message: 'The service is not eligible for this target and mode right now. Nothing was changed.', transient: false },
     'request-id-conflict': { title: 'That request ID was already used for a different request.', message: 'Nothing new was recorded.', transient: false },
     'stale-revision': { title: 'The service changed after you reviewed it.', message: 'Nothing was submitted.', transient: false },
     'confirmation-required': { title: 'A confirmed revision is required.', message: 'Nothing was submitted.', transient: false },
-    'coordinator-unavailable': { title: 'The coordinator could not read authoritative state.', message: 'Try again in a moment.', transient: true }
+    'coordinator-unavailable': { title: 'The coordinator could not read authoritative state.', message: 'Try again in a moment.', transient: true },
+    'recovery-point-mismatch': { title: 'The recovery point changed after you reviewed it.', message: 'Nothing was approved. Review the new recovery point.', transient: false },
+    'recovery-point-invalid': { title: 'The recorded recovery point could not be read.', message: 'Nothing was approved.', transient: false },
+    'not-awaiting-approval': { title: 'This operation is not waiting for a recovery-point approval.', message: 'Nothing was approved.', transient: false }
 };
 
 /** Plain-language description of a failed request. Server detail is appended when it provides one. */

@@ -57,7 +57,8 @@ function checkService(s: unknown): Service {
         typeof s.revision !== 'string' ||
         typeof s.state !== 'string' ||
         !Array.isArray(s.sites) ||
-        !Array.isArray(s.plannedTargets)
+        !Array.isArray(s.plannedTargets) ||
+        (s.emergencyTargets !== undefined && !Array.isArray(s.emergencyTargets))
     ) {
         throw malformed('service');
     }
@@ -121,6 +122,26 @@ export const realTransport: ConsoleTransport = {
             const status = res.response.status;
             if (status !== 200 && status !== 202) throw malformed('submission');
             return { status, operation: checkOperation(res.data), location: res.response.headers.get('Location') ?? undefined };
+        } catch (err) {
+            throw toApiError(err);
+        }
+    },
+
+    async approveRecoveryPoint(namespace, name, operationId, args, o) {
+        // One attempt, like submitOperation. An unknown outcome is read back by the caller, never re-sent here.
+        // The recorded point inside the response is checked by the caller, which refuses to treat a malformed or
+        // different point as approved.
+        try {
+            const res = await DefaultApi.approveRecoveryPoint({
+                path: { namespace, name, operationId },
+                headers: { 'If-Match': args.ifMatch },
+                body: args.body,
+                signal: o?.signal,
+                throwOnError: true
+            });
+            const status = res.response.status;
+            if (status !== 200 && status !== 202) throw malformed('approval');
+            return { status, operation: checkOperation(res.data) };
         } catch (err) {
             throw toApiError(err);
         }

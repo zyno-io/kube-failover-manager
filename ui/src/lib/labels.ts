@@ -112,7 +112,7 @@ export function modeBadge(mode: OperationMode): Badge {
         case 'Legacy':
             return { label: 'Legacy', tone: 'neutral', icon: 'minus', hint: 'Requested outside the console.' };
         case 'Emergency':
-            return { label: 'Emergency', tone: 'danger', icon: 'alert-triangle', hint: 'Requested outside the console.' };
+            return { label: 'Emergency', tone: 'danger', icon: 'alert-triangle', hint: 'Fences the source and promotes only after an operator approves the recorded recovery point.' };
         default:
             return { label: String(mode), tone: 'neutral', icon: 'help' };
     }
@@ -167,6 +167,10 @@ export function reasonText(reason: CapabilityReason | undefined): string {
             return 'The target already serves this service.';
         case 'StateUnverified':
             return 'Current state could not be verified.';
+        case 'NotConfigured':
+            return 'Emergency failover is not configured for this target.';
+        case 'ConfigurationInvalid':
+            return 'The emergency Jobs or publishing for this target are not valid.';
         default:
             return 'Not available right now.';
     }

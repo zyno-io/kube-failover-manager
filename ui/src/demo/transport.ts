@@ -5,9 +5,22 @@ import { reactive } from 'vue';
 
 import { ApiError } from '@/api/errors';
 import type { ConsoleTransport, ReadOptions } from '@/api/transport';
-import type { Action, Capability, Operation, OperationPage, Problem, ProblemCode, Role, Service, Session, Site, SiteObservation } from '@/api/types';
+import type {
+    Action,
+    Capability,
+    Operation,
+    OperationPage,
+    Problem,
+    ProblemCode,
+    RecoveryPoint,
+    Role,
+    Service,
+    Session,
+    Site,
+    SiteObservation
+} from '@/api/types';
 
-import { buildServices, iso, livePlan, SEC, type SimLive, type SimService } from './data';
+import { buildServices, emergencyPlan, iso, livePlan, recoveryPoint, SEC, type SimLive, type SimService } from './data';
 
 /** Demo-only switches, driven by the demo banner. */
 export const demoControls = reactive<{ signedIn: boolean; role: Role; outage: boolean }>({ signedIn: true, role: 'Operator', outage: false });
@@ -73,40 +86,50 @@ interface Evaluated {
     finished: 'Succeeded' | 'Halted' | null;
 }
 
+/**
+ * Absolute start and end of every step. An Emergency operation's approval step never ends on its own: it ends
+ * when the recorded point is approved, and every later step starts from then.
+ */
+function timeline(op: SimLive): { start: number; end: number }[] {
+    let at = op.startAt;
+    return op.steps.map((s, i) => {
+        const start = at;
+        const gate = op.recovery && op.recovery.gateAt === i;
+        const end = gate ? (op.recovery!.approvedAt === null ? Number.POSITIVE_INFINITY : Math.max(start, op.recovery!.approvedAt)) : start + s.ms;
+        at = end;
+        return { start, end };
+    });
+}
+
 /** Where a live operation is at `now`, computed from timestamps so it keeps moving across page navigations. */
 function evaluate(op: SimLive, now: number): Evaluated {
     if (now < op.startAt) {
         return { state: 'Queued', actions: op.steps.map(s => ({ label: s.label, phase: s.phase, state: 'Pending' as const })), finished: null };
     }
-    const t = now - op.startAt;
-    let acc = 0;
+    const tl = timeline(op);
     const actions: Action[] = [];
     let phase: Operation['phase'];
     let halted = false;
     for (let i = 0; i < op.steps.length; i++) {
         const s = op.steps[i]!;
-        const start = acc;
-        const end = acc + s.ms;
-        acc = end;
+        const { start, end } = tl[i]!;
         if (halted) {
             actions.push({ label: s.label, phase: s.phase, state: 'Pending' });
             continue;
         }
         const base = { label: s.label, phase: s.phase };
-        if (t >= end) {
+        if (now >= end) {
             if (op.haltAt === i) {
-                actions.push({ ...base, state: 'Failed', summary: s.failSummary ?? 'The verification did not pass.', startedAt: iso(op.startAt + start), completedAt: iso(op.startAt + end) });
-                phase = s.phase;
+                actions.push({ ...base, state: 'Failed', summary: s.failSummary ?? 'The verification did not pass.', startedAt: iso(start), completedAt: iso(end) });
                 halted = true;
             } else {
-                actions.push({ ...base, state: 'Succeeded', summary: s.summary, startedAt: iso(op.startAt + start), completedAt: iso(op.startAt + end) });
-                phase = s.phase;
+                const summary = op.recovery?.gateAt === i ? `${s.summary} Point ${op.recovery.id} at ${op.recovery.position}.` : s.summary;
+                actions.push({ ...base, state: 'Succeeded', summary, startedAt: iso(start), completedAt: iso(end) });
             }
-        } else if (t >= start) {
-            actions.push({ ...base, state: 'Running', startedAt: iso(op.startAt + start) });
             phase = s.phase;
-            halted = false;
-            // everything after is pending
+        } else if (now >= start) {
+            actions.push({ ...base, state: 'Running', startedAt: iso(start) });
+            phase = s.phase;
             for (let j = i + 1; j < op.steps.length; j++) actions.push({ label: op.steps[j]!.label, phase: op.steps[j]!.phase, state: 'Pending' });
             return { state: 'Running', phase, actions, startedAt: op.startAt, finished: null };
         } else {
@@ -114,13 +137,31 @@ function evaluate(op: SimLive, now: number): Evaluated {
         }
     }
     if (halted) return { state: 'Halted', phase, actions, startedAt: op.startAt, finished: 'Halted' };
-    return { state: 'Succeeded', phase, actions, startedAt: op.startAt, completedAt: op.startAt + acc, finished: 'Succeeded' };
+    return { state: 'Succeeded', phase, actions, startedAt: op.startAt, completedAt: tl.at(-1)?.end ?? op.startAt, finished: 'Succeeded' };
+}
+
+/** The recorded point, once the approval step has started (the fence and the recording are done). */
+function recordedPoint(op: SimLive, ev: Evaluated): RecoveryPoint | null {
+    const rec = op.recovery;
+    if (!rec || ev.state === 'Queued' || ev.actions[rec.gateAt]?.state === 'Pending') return null;
+    return { id: rec.id, position: rec.position, possibleDataLoss: rec.possibleDataLoss, ...(rec.approvedAt !== null ? { approvedAt: iso(rec.approvedAt) } : {}) };
+}
+
+/** The operation revision: bumped whenever anything the operator could review changes. */
+function operationRevision(op: SimLive, ev: Evaluated, point: RecoveryPoint | null): string {
+    const sig = `${ev.state}|${ev.phase ?? ''}|${ev.actions.map(a => a.state).join(',')}|${point ? `${point.id}|${point.position}|${point.approvedAt ?? ''}` : ''}`;
+    if (sig !== op.sig) {
+        if (op.sig !== '') op.rev++;
+        op.sig = sig;
+    }
+    return `"op-${op.id.slice(0, 8)}-r${op.rev}"`;
 }
 
 function liveDto(op: SimLive, ev: Evaluated): Operation {
+    const point = recordedPoint(op, ev);
     return {
         id: op.id,
-        mode: 'Planned',
+        mode: op.mode,
         target: op.target,
         state: ev.state,
         ...(ev.phase ? { phase: ev.phase } : {}),
@@ -129,6 +170,8 @@ function liveDto(op: SimLive, ev: Evaluated): Operation {
         ...(ev.completedAt ? { completedAt: iso(ev.completedAt) } : {}),
         activeGenerationBefore: op.generationBefore,
         ...(ev.state === 'Succeeded' ? { activeGenerationAfter: op.generationBefore + 1 } : {}),
+        revision: operationRevision(op, ev, point),
+        ...(point ? { emergencyRecovery: point } : {}),
         actions: ev.actions
     };
 }
@@ -138,7 +181,10 @@ function settle(svc: SimService, now: number) {
     if (svc.live) {
         const ev = evaluate(svc.live, now);
         if (ev.finished === 'Succeeded') {
-            svc.history.unshift(liveDto(svc.live, ev));
+            // A finished operation no longer holds the slot, so it carries no revision.
+            const done = liveDto(svc.live, ev);
+            delete done.revision;
+            svc.history.unshift(done);
             svc.activeSite = svc.live.target;
             svc.generation = svc.live.generationBefore + 1;
             svc.live = null;
@@ -152,15 +198,35 @@ function settle(svc: SimService, now: number) {
     }
 }
 
-function capabilities(svc: SimService, ev: Evaluated | null): Capability[] {
-    return (['Failover', 'Primary'] as Site[]).map((target): Capability => {
+const SITES: Site[] = ['Failover', 'Primary'];
+
+/** Checks shared by both modes, in the order the server applies them. */
+function commonBlock(svc: SimService, ev: Evaluated | null, target: Site): Capability['reason'] | null {
+    if (demoControls.role !== 'Operator') return 'ReadOnly';
+    if (ev) return 'Busy';
+    if (target === svc.activeSite) return 'AlreadyActive';
+    const r = svc.readiness[target];
+    if (r === 'NotReady') return 'NotReady';
+    if (r === 'Unknown') return 'StateUnverified';
+    return null;
+}
+
+function plannedCapabilities(svc: SimService, ev: Evaluated | null): Capability[] {
+    return SITES.map((target): Capability => {
+        const reason = commonBlock(svc, ev, target);
+        return reason ? { target, allowed: false, reason } : { target, allowed: true };
+    });
+}
+
+/** Only configured emergency targets are reported. Invalid Jobs or publishing make them unavailable. */
+function emergencyCapabilities(svc: SimService, ev: Evaluated | null): Capability[] {
+    const cfg = svc.emergency;
+    if (!cfg) return [];
+    return SITES.filter(t => cfg.targets.includes(t)).map((target): Capability => {
         if (demoControls.role !== 'Operator') return { target, allowed: false, reason: 'ReadOnly' };
-        if (ev) return { target, allowed: false, reason: 'Busy' };
-        if (target === svc.activeSite) return { target, allowed: false, reason: 'AlreadyActive' };
-        const r = svc.readiness[target];
-        if (r === 'NotReady') return { target, allowed: false, reason: 'NotReady' };
-        if (r === 'Unknown') return { target, allowed: false, reason: 'StateUnverified' };
-        return { target, allowed: true };
+        if (!cfg.valid) return { target, allowed: false, reason: 'ConfigurationInvalid' };
+        const reason = commonBlock(svc, ev, target);
+        return reason ? { target, allowed: false, reason } : { target, allowed: true };
     });
 }
 
@@ -185,7 +251,9 @@ function serviceDto(svc: SimService, now: number): Service {
         revision: `"${svc.name}-r${svc.rev}"`,
         ...(svc.live ? { operationId: svc.live.id, requestedSite: svc.live.target } : {}),
         sites,
-        plannedTargets: capabilities(svc, ev)
+        plannedTargets: plannedCapabilities(svc, ev),
+        // Planned-only profiles omit the list entirely.
+        ...(svc.emergency ? { emergencyTargets: emergencyCapabilities(svc, ev) } : {})
     };
 }
 
@@ -261,12 +329,13 @@ export const demoTransport: ConsoleTransport = {
         if (demoControls.role !== 'Operator') throw problem(403, 'forbidden', 'Forbidden');
         const svc = find(namespace, name);
         const now = Date.now();
-        const { requestId, target } = args.body;
+        const { requestId, target, mode } = args.body;
+        if (mode !== 'Planned' && mode !== 'Emergency') throw problem(400, 'invalid-request', 'Invalid request', 'mode must be Planned or Emergency.');
 
-        // The same ID and target reads back what is recorded; the same ID with another target conflicts.
+        // The same ID, target and mode reads back what is recorded; the same ID with another target or mode conflicts.
         const existing = operationsFor(svc, now).find(op => op.id === requestId);
         if (existing) {
-            if (existing.target !== target) throw problem(409, 'request-id-conflict', 'Request ID conflict');
+            if (existing.target !== target || existing.mode !== mode) throw problem(409, 'request-id-conflict', 'Request ID conflict');
             return { status: 200 as const, operation: existing };
         }
 
@@ -282,11 +351,19 @@ export const demoTransport: ConsoleTransport = {
         const current = serviceDto(svc, now);
         if (args.ifMatch !== current.revision) throw problem(412, 'stale-revision', 'The confirmed service revision has changed');
         if (svc.live) throw problem(409, 'busy', 'A pending operation prevents submission');
-        const cap = current.plannedTargets.find(c => c.target === target);
-        if (!cap?.allowed) throw problem(409, 'target-unavailable', 'The target is not eligible');
+        // The server derives the allowed target and mode again here; the console's earlier read is not trusted.
+        const caps = mode === 'Planned' ? current.plannedTargets : (current.emergencyTargets ?? []);
+        const cap = caps.find(c => c.target === target);
+        if (!cap?.allowed) throw problem(409, 'target-unavailable', 'The target is not eligible in this mode');
 
-        const plan = livePlan(svc, target);
-        svc.live = { id: requestId, target, requestedAt: now, startAt: now + QUEUE_MS, steps: plan.steps, haltAt: plan.haltAt, generationBefore: svc.generation };
+        if (mode === 'Emergency') {
+            const plan = emergencyPlan(svc.key, requestId, target);
+            if (!plan) throw problem(409, 'target-unavailable', 'The target is not eligible in this mode');
+            svc.live = { id: requestId, mode, target, requestedAt: now, startAt: now + QUEUE_MS, steps: plan.steps, recovery: plan.recovery, generationBefore: svc.generation, rev: 1, sig: '' };
+        } else {
+            const plan = livePlan(svc, target);
+            svc.live = { id: requestId, mode, target, requestedAt: now, startAt: now + QUEUE_MS, steps: plan.steps, haltAt: plan.haltAt, generationBefore: svc.generation, rev: 1, sig: '' };
+        }
         const operation = liveDto(svc.live, evaluate(svc.live, now));
 
         // Demo scenario: the request is recorded but the response never arrives, once.
@@ -300,5 +377,48 @@ export const demoTransport: ConsoleTransport = {
             operation,
             location: `/api/v1/services/${namespace}/${name}/operations/${requestId}`
         };
+    },
+
+    async approveRecoveryPoint(namespace, name, operationId, args, o) {
+        await begin(o);
+        // Operator only, like every mutation. A real adapter also refuses cross-origin requests here.
+        if (demoControls.role !== 'Operator') throw problem(403, 'forbidden', 'Forbidden');
+        const svc = find(namespace, name);
+        const pointId = args.body.recoveryPointId;
+        if (typeof pointId !== 'string' || !pointId.trim()) throw problem(400, 'invalid-request', 'Invalid request', 'recoveryPointId is required.');
+        const now = Date.now();
+        settle(svc, now);
+
+        const live = svc.live;
+        if (!live || live.id !== operationId) {
+            if (svc.history.some(op => op.id === operationId)) throw problem(409, 'not-awaiting-approval', 'The operation is not waiting for approval');
+            throw problem(404, 'not-found', 'Not found');
+        }
+        const rec = live.recovery;
+        if (live.mode !== 'Emergency' || !rec || !recordedPoint(live, evaluate(live, now))) {
+            throw problem(409, 'not-awaiting-approval', 'The operation is not waiting for approval');
+        }
+
+        // Idempotent: the same point, already approved, reads back. Any other point is a mismatch.
+        if (rec.approvedAt !== null) {
+            if (rec.id !== pointId) throw problem(409, 'recovery-point-mismatch', 'The recovery point does not match');
+            return { status: 200 as const, operation: liveDto(live, evaluate(live, now)) };
+        }
+
+        if (!args.ifMatch) throw problem(428, 'confirmation-required', 'If-Match is required');
+
+        // Demo scenario: the coordinator re-recorded the point once (the replica replayed more WAL), so the reviewed
+        // evidence is stale.
+        if (svc.quirk === 'point-moves-once' && !svc.quirkUsed) {
+            svc.quirkUsed = true;
+            Object.assign(rec, recoveryPoint(live.id, 2));
+        }
+
+        const current = liveDto(live, evaluate(live, now));
+        if (args.ifMatch !== current.revision) throw problem(412, 'stale-revision', 'The reviewed operation revision has changed');
+        if (pointId !== rec.id) throw problem(409, 'recovery-point-mismatch', 'The recovery point does not match');
+
+        rec.approvedAt = now;
+        return { status: 202 as const, operation: liveDto(live, evaluate(live, now)) };
     }
 };

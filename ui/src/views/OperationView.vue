@@ -51,6 +51,15 @@
                 </div>
             </div>
 
+            <RecoveryApprovalPanel
+                v-if="operation.mode === 'Emergency'"
+                :operation="operation"
+                :service="service"
+                :approval="approval"
+                :namespace="namespace"
+                :name="name"
+            />
+
             <section class="card" aria-labelledby="sites-h">
                 <div class="card-header"><h2 id="sites-h">Verified and requested</h2></div>
                 <div class="card-body">
@@ -126,17 +135,20 @@
 </template>
 
 <script lang="ts" setup>
-import { computed } from 'vue';
+import { showToast } from '@zyno-io/vue-foundation';
+import { computed, onBeforeUnmount, watch } from 'vue';
 
 import { transport } from '@/api';
 import type { Operation, Service } from '@/api/types';
 import { announce } from '@/composables/announce';
+import { useRecoveryApproval } from '@/composables/recoveryApproval';
 import { usePageTitle } from '@/composables/title';
 import { useNow } from '@/composables/useNow';
 import { ACTIVE_POLL_MS, IDLE_POLL_MS, usePoller } from '@/composables/usePoller';
 import { formatDateTime, formatDuration, shortId } from '@/lib/format';
 import { type IconName, modeBadge, operationStateBadge, phaseLabel, siteLabel } from '@/lib/labels';
 import { describeError } from '@/lib/messages';
+import { awaitingApproval, readRecoveryPoint } from '@/lib/modes';
 import { durationMs, generationText } from '@/lib/operations';
 
 import ActionSteps from '@/components/ActionSteps.vue';
@@ -145,6 +157,7 @@ import ErrorNotice from '@/components/ErrorNotice.vue';
 import FreshnessBar from '@/components/FreshnessBar.vue';
 import LoadingBlock from '@/components/LoadingBlock.vue';
 import PageHeader from '@/components/PageHeader.vue';
+import RecoveryApprovalPanel from '@/components/RecoveryApprovalPanel.vue';
 import SiteTag from '@/components/SiteTag.vue';
 import StatusTag from '@/components/StatusTag.vue';
 
@@ -177,6 +190,20 @@ const service = computed(() => poller.data.value?.service ?? null);
 
 usePageTitle(() => `Operation ${shortId(props.operationId)}`);
 
+// The approval controller reads the same polled operation; approval is disabled whenever that read is stale.
+const approval = useRecoveryApproval(props.namespace, props.name, props.operationId);
+watch([operation, poller.stale], ([op, stale]) => approval.sync(op, stale), { immediate: true });
+watch(
+    () => approval.state.refreshRequests,
+    () => poller.refresh()
+);
+const offApproval = approval.on(e => {
+    const message = e === 'accepted' ? 'Approval accepted. KFM has not applied it yet.' : 'Recovery point approved. KFM is rechecking the fence.';
+    announce(message);
+    showToast({ message, durationSecs: 6 });
+});
+onBeforeUnmount(offApproval);
+
 const elapsed = computed(() => {
     const op = operation.value;
     const ms = op ? durationMs(op, now.value) : null;
@@ -190,6 +217,25 @@ const outcome = computed<{ tone: '' | 'info' | 'success' | 'warning' | 'danger';
     if (!op) return { tone: '', icon: 'info', title: '', text: '', alert: false };
     const target = siteLabel(op.target);
     const failed = op.actions.find(a => a.state === 'Failed');
+    if (op.mode === 'Emergency' && (op.state === 'Queued' || op.state === 'Running')) {
+        const rp = readRecoveryPoint(op);
+        if (rp.kind === 'invalid')
+            return { tone: 'danger', icon: 'alert-circle', title: 'Recovery point unreadable.', text: `The recorded recovery point could not be read. KFM promotes nothing until a valid point is recorded and approved. The verified site has not changed.`, alert: true };
+        if (awaitingApproval(op)) {
+            const accepted = approval.state.sent?.status === 'accepted';
+            return {
+                tone: 'warning',
+                icon: 'lock',
+                title: accepted ? 'Approval accepted, not yet applied.' : 'Waiting for recovery-point approval.',
+                text: accepted
+                    ? `KFM has not reported applying the approval yet. It will recheck the fence, then promote the ${target} site. The verified site has not changed.`
+                    : `KFM fenced the source and recorded a recovery point. It promotes the ${target} site only after an operator approves that exact point below. The verified site has not changed.`,
+                alert: false
+            };
+        }
+        if (op.state === 'Queued')
+            return { tone: 'info', icon: 'clock', title: 'Recorded, not started.', text: `The emergency failover to the ${target} site is recorded. KFM fences the source next, then waits for recovery-point approval. The verified site has not changed.`, alert: false };
+    }
     switch (op.state) {
         case 'Queued':
             return { tone: 'info', icon: 'clock', title: 'Recorded, not started.', text: `The request to switch to the ${target} site is recorded. A receipt does not confirm writer or traffic activation, and the verified site has not changed.`, alert: false };
