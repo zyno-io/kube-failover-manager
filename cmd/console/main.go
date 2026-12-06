@@ -1,0 +1,131 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path"
+	"strings"
+	"syscall"
+	"time"
+
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	failover "github.com/zyno-io/k8s-failover-manager/api/v1alpha1"
+	"github.com/zyno-io/k8s-failover-manager/internal/console"
+)
+
+func profiles(raw string) (map[client.ObjectKey]string, error) {
+	var labels map[string]string
+	if err := json.Unmarshal([]byte(raw), &labels); err != nil {
+		return nil, fmt.Errorf("decode KFM_CONSOLE_PROFILES: %w", err)
+	}
+	profiles := make(map[client.ObjectKey]string, len(labels))
+	for key, label := range labels {
+		namespace, name, ok := strings.Cut(key, "/")
+		if !ok || len(validation.IsDNS1123Label(namespace)) != 0 || len(validation.IsDNS1123Label(name)) != 0 ||
+			strings.TrimSpace(label) == "" {
+			return nil, fmt.Errorf("KFM_CONSOLE_PROFILES requires namespace/name keys and display labels")
+		}
+		profiles[client.ObjectKey{Namespace: namespace, Name: name}] = label
+	}
+	return profiles, nil
+}
+
+func assets(dir string) (http.Handler, error) {
+	root := os.DirFS(dir)
+	if _, err := fs.Stat(root, "index.html"); err != nil {
+		return nil, fmt.Errorf("read console assets: %w", err)
+	}
+	files := http.FileServerFS(root)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+		if name != "" && path.Ext(name) == "" {
+			// Vue owns extensionless page routes; missing asset URLs stay 404.
+			r = r.Clone(r.Context())
+			r.URL.Path = "/"
+			r.URL.RawPath = ""
+		}
+		files.ServeHTTP(w, r)
+	}), nil
+}
+
+func run(ctx context.Context) error {
+	authenticate, err := console.CloudflareAccess(ctx, os.Getenv("KFM_ACCESS_ISSUER"), os.Getenv("KFM_ACCESS_AUDIENCE"))
+	if err != nil {
+		return err
+	}
+	profiles, err := profiles(os.Getenv("KFM_CONSOLE_PROFILES"))
+	if err != nil {
+		return err
+	}
+	static, err := assets("/srv")
+	if err != nil {
+		return err
+	}
+	scheme := runtime.NewScheme()
+	if err := failover.AddToScheme(scheme); err != nil {
+		return err
+	}
+	config, err := rest.InClusterConfig()
+	if err != nil {
+		return err
+	}
+	config.Timeout = 10 * time.Second
+	kube, err := client.New(config, client.Options{Scheme: scheme})
+	if err != nil {
+		return err
+	}
+	api, err := console.New(console.Config{
+		Kube: kube, Authenticate: authenticate, Profiles: profiles,
+		Origin: os.Getenv("KFM_CONSOLE_ORIGIN"), Environment: os.Getenv("KFM_CONSOLE_ENVIRONMENT"),
+		ClusterID: os.Getenv("CLUSTER_ID"), ClusterRole: os.Getenv("CLUSTER_ROLE"),
+		SiteIDs: map[string]string{
+			failover.OperationTargetPrimary:  os.Getenv("KFM_PRIMARY_SITE"),
+			failover.OperationTargetFailover: os.Getenv("KFM_FAILOVER_SITE"),
+		},
+	})
+	if err != nil {
+		return err
+	}
+	server := &http.Server{
+		Addr: ":8080", Handler: api.Handler(static),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 12 * time.Second,
+		WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second,
+	}
+	stopped := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := server.Shutdown(shutdown); err != nil {
+				slog.Error("stop console", "error", err)
+			}
+		case <-stopped:
+		}
+	}()
+	defer close(stopped)
+	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	if err := run(ctx); err != nil {
+		slog.Error("start KFM console", "error", err)
+		os.Exit(1)
+	}
+}

@@ -4,13 +4,12 @@ info:
   version: 1.0.0
   description: |
     Coordinator-local service state, operator-triggered planned handoffs, and emergency failovers with an
-    explicit recovery-point approval. The live HTTP adapter that serves this contract is implemented separately.
-    Every mutation requires the session cookie and a same-origin request; the adapter refuses cross-origin or
-    sessionless writes with 403 or 401.
+    explicit recovery-point approval. Cloudflare Access authenticates users and forwards a signed application
+    assertion that the adapter verifies. Every mutation requires an authorized identity and the console origin.
 servers:
   - url: /
 security:
-  - sessionCookie: []
+  - accessAssertion: []
 paths:
   /api/v1/session:
     get:
@@ -27,7 +26,7 @@ paths:
   /api/v1/session/login:
     get:
       operationId: startSignIn
-      summary: Redirect to the identity provider
+      summary: Return to a console page through Cloudflare Access
       security: []
       parameters:
         - name: returnTo
@@ -35,14 +34,19 @@ paths:
           description: Optional same-origin relative console path.
           schema: { type: string, maxLength: 2048 }
       responses:
-        '303': { description: Redirect to the configured identity provider }
+        '303': { description: Redirect to the console page, which is protected by Cloudflare Access }
         '400': { $ref: '#/components/responses/Problem' }
   /api/v1/session/logout:
     post:
       operationId: signOut
-      summary: End the console session
+      summary: Return the Cloudflare Access sign-out location
       responses:
-        '204': { description: Session removed }
+        '204':
+          description: Navigate the browser to Cloudflare Access sign-out.
+          headers:
+            Location:
+              description: The same-origin Cloudflare Access sign-out path.
+              schema: { type: string, example: /cdn-cgi/access/logout }
         '401': { $ref: '#/components/responses/NotSignedIn' }
         '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/services:
@@ -245,10 +249,11 @@ paths:
         '503': { $ref: '#/components/responses/Unavailable' }
 components:
   securitySchemes:
-    sessionCookie:
+    accessAssertion:
       type: apiKey
-      in: cookie
-      name: __Host-kfm-session
+      in: header
+      name: Cf-Access-Jwt-Assertion
+      description: Injected by Cloudflare Access after browser authentication.
   parameters:
     Namespace:
       name: namespace
