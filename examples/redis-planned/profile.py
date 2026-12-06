@@ -64,7 +64,7 @@ def main():
         "failoverModeAddress": hostname("sentinel-fo"),
     }
     print(json.dumps({
-        "apiVersion": "k8s-failover.zyno.io/v1alpha1",
+        "apiVersion": "kfm.zyno.io/v1alpha1",
         "kind": "FailoverService",
         "metadata": {"name": "sentinel-active", "namespace": args.namespace},
         "spec": {

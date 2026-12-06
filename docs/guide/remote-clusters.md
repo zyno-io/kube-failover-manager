@@ -88,6 +88,9 @@ The remote cluster client is cached and reused across reconcile loops. The cache
 
 When `remoteKubeconfigSecret` is configured, the Helm chart creates a namespaced `Role` and `RoleBinding` in `remoteKubeconfigNamespace`, scoped to `get` only the specific named Secret.
 
+For deployments using the raw generated ClusterRole, scope Secret access to
+the remote kubeconfig Secret in its namespace before applying the role.
+
 The kubeconfig must grant the controller permissions to:
 
 - `get` and `update` `FailoverService` resources in the target namespace on the remote cluster

@@ -73,7 +73,7 @@ rules:
       - update
       - watch
   - apiGroups:
-      - k8s-failover.zyno.io
+      - kfm.zyno.io
     resources:
       - failoverservices
     verbs:
@@ -83,13 +83,13 @@ rules:
       - update
       - watch
   - apiGroups:
-      - k8s-failover.zyno.io
+      - kfm.zyno.io
     resources:
       - failoverservices/finalizers
     verbs:
       - update
   - apiGroups:
-      - k8s-failover.zyno.io
+      - kfm.zyno.io
     resources:
       - failoverservices/status
     verbs:
@@ -97,7 +97,7 @@ rules:
       - patch
       - update
   - apiGroups:
-      - k8s-failover.zyno.io
+      - kfm.zyno.io
     resources:
       - failoverevents
     verbs:
@@ -108,7 +108,7 @@ rules:
       - update
       - watch
   - apiGroups:
-      - k8s-failover.zyno.io
+      - kfm.zyno.io
     resources:
       - failoverevents/status
     verbs:

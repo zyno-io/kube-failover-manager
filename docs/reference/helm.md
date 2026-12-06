@@ -99,8 +99,8 @@ The chart creates the following Kubernetes resources:
 | RoleBinding | `k8s-failover-manager-connection-killer-rolebinding` | Connection killer RBAC binding (if enabled). |
 | Service | `k8s-failover-manager-controller-manager-metrics-service` | Metrics endpoint. |
 | ServiceMonitor | `k8s-failover-manager-controller-manager-metrics-monitor` | Prometheus ServiceMonitor (if enabled). |
-| CRD | `failoverservices.k8s-failover.zyno.io` | FailoverService CRD (installed from `crds/`). |
-| CRD | `failoverevents.k8s-failover.zyno.io` | FailoverEvent CRD for transition history (installed from `crds/`). |
+| CRD | `failoverservices.kfm.zyno.io` | FailoverService CRD (installed from `crds/`). |
+| CRD | `failoverevents.kfm.zyno.io` | FailoverEvent CRD for transition history (installed from `crds/`). |
 
 ## Security
 

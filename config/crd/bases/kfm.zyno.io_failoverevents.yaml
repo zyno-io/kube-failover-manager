@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.20.1
-  name: failoverevents.k8s-failover.zyno.io
+  name: failoverevents.kfm.zyno.io
 spec:
-  group: k8s-failover.zyno.io
+  group: kfm.zyno.io
   names:
     kind: FailoverEvent
     listKind: FailoverEventList

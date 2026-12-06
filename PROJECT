@@ -14,7 +14,7 @@ resources:
     namespaced: true
   controller: true
   domain: zyno.io
-  group: k8s-failover
+  group: kfm
   kind: FailoverService
   path: github.com/zyno-io/k8s-failover-manager/api/v1alpha1
   version: v1alpha1

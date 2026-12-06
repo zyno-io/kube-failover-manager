@@ -431,7 +431,7 @@ func TestReconcile_EndpointSliceNotOwned(t *testing.T) {
 			Name:      "mysql-svc",
 			Namespace: "default",
 			OwnerReferences: []metav1.OwnerReference{
-				{APIVersion: "k8s-failover.zyno.io/v1alpha1", Kind: "FailoverService", Name: "test", UID: "test-uid"},
+				{APIVersion: "kfm.zyno.io/v1alpha1", Kind: "FailoverService", Name: "test", UID: "test-uid"},
 			},
 		},
 		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP},
@@ -653,7 +653,7 @@ func TestDeleteEndpointSlice_OwnedSuccessfullyDeleted(t *testing.T) {
 			Name:      "mysql-svc-failover",
 			Namespace: "default",
 			OwnerReferences: []metav1.OwnerReference{
-				{APIVersion: "k8s-failover.zyno.io/v1alpha1", Kind: "FailoverService", Name: "test", UID: "test-uid"},
+				{APIVersion: "kfm.zyno.io/v1alpha1", Kind: "FailoverService", Name: "test", UID: "test-uid"},
 			},
 		},
 		AddressType: discoveryv1.AddressTypeIPv4,

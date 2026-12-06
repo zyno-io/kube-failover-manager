@@ -7,7 +7,7 @@ See LICENSE file in the project root for full license text.
 
 // Package v1alpha1 contains API Schema definitions for the k8s-failover v1alpha1 API group.
 // +kubebuilder:object:generate=true
-// +groupName=k8s-failover.zyno.io
+// +groupName=kfm.zyno.io
 package v1alpha1
 
 import (
@@ -17,7 +17,7 @@ import (
 
 var (
 	// GroupVersion is group version used to register these objects.
-	GroupVersion = schema.GroupVersion{Group: "k8s-failover.zyno.io", Version: "v1alpha1"}
+	GroupVersion = schema.GroupVersion{Group: "kfm.zyno.io", Version: "v1alpha1"}
 
 	// SchemeBuilder is used to add go types to the GroupVersionKind scheme.
 	SchemeBuilder = &scheme.Builder{GroupVersion: GroupVersion}

@@ -84,18 +84,20 @@ type RemoteSyncer interface {
 	Sync(ctx context.Context, local *failoverv1alpha1.FailoverService) (*remotecluster.SyncResult, error)
 }
 
-// +kubebuilder:rbac:groups=k8s-failover.zyno.io,resources=failoverservices,verbs=get;list;watch;update;patch
-// +kubebuilder:rbac:groups=k8s-failover.zyno.io,resources=failoverservices/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=k8s-failover.zyno.io,resources=failoverservices/finalizers,verbs=update
-// +kubebuilder:rbac:groups=k8s-failover.zyno.io,resources=failoverevents,verbs=get;list;watch;create;update;patch
-// +kubebuilder:rbac:groups=k8s-failover.zyno.io,resources=failoverevents/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kfm.zyno.io,resources=failoverservices,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups=kfm.zyno.io,resources=failoverservices/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=kfm.zyno.io,resources=failoverservices/finalizers,verbs=update
+// +kubebuilder:rbac:groups=kfm.zyno.io,resources=failoverevents,verbs=get;list;watch;create;update;patch
+// +kubebuilder:rbac:groups=kfm.zyno.io,resources=failoverevents/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;create;update;patch
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 // +kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;delete
 // +kubebuilder:rbac:groups=apps,resources=deployments;statefulsets,verbs=get
 // +kubebuilder:rbac:groups=apps,resources=deployments/scale;statefulsets/scale,verbs=get;update;patch
+
 func (r *FailoverServiceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	// Phase 1: Fetch & Validate
 	fs := &failoverv1alpha1.FailoverService{}

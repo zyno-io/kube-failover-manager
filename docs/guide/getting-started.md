@@ -1,5 +1,9 @@
 # Getting Started
 
+For an existing installation of the former API group, follow the
+[API group migration](../operations/api-group-migration.md) before upgrading
+the controller.
+
 ## Prerequisites
 
 - Kubernetes 1.28+
@@ -53,7 +57,7 @@ The **same `FailoverService` resource is applied identically to both clusters**.
 Create the following `FailoverService`:
 
 ```yaml
-apiVersion: k8s-failover.zyno.io/v1alpha1
+apiVersion: kfm.zyno.io/v1alpha1
 kind: FailoverService
 metadata:
   name: my-service
@@ -103,7 +107,7 @@ On the primary cluster, the Service is created as an `ExternalName` pointing to 
 Here is a more realistic example that uses actions to orchestrate a MySQL failover across two clusters. Again, this **same YAML is applied to both clusters**:
 
 ```yaml
-apiVersion: k8s-failover.zyno.io/v1alpha1
+apiVersion: kfm.zyno.io/v1alpha1
 kind: FailoverService
 metadata:
   name: mysql-failover
