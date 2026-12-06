@@ -38,6 +38,8 @@ describe('job container state', () => {
         expect(hasStarted(c({ state: 'Waiting', reason: 'ImagePullBackOff' }))).toBe(false);
         expect(hasStarted(c({ state: 'Waiting', reason: 'CrashLoopBackOff', restartCount: 1 }))).toBe(true);
         expect(hasStarted(c({ state: 'Running' }))).toBe(true);
+        expect(hasStarted(c({ state: 'Terminated', reason: 'Completed' }))).toBe(true);
+        expect(hasStarted(c({ state: 'Unknown' }))).toBe(false);
     });
 });
 

@@ -326,7 +326,8 @@ export const demoTransport: ConsoleTransport = {
             if (at < 0) throw problem(400, 'invalid-request', 'Invalid request', 'The cursor is not valid.');
             from = at + 1;
         }
-        const operations = all.slice(from, from + limit);
+        // Like the server, a list reports only each Job's name; pods and the Grafana link come from getOperation.
+        const operations = all.slice(from, from + limit).map(op => ({ ...op, actions: op.actions.map(a => (a.job ? { ...a, job: { name: a.job.name } } : a)) }));
         const more = from + limit < all.length;
         const page: OperationPage = { operations, ...(more ? { nextCursor: `after:${operations[operations.length - 1]!.id}` } : {}) };
         return page;

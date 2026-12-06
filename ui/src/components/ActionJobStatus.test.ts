@@ -154,6 +154,20 @@ describe('ActionJobStatus', () => {
         expect(wrapper!.text()).toContain('No output yet.');
     });
 
+    it('reads a container that goes straight from waiting to finished exactly once', async () => {
+        const { reads, readActionLogs } = fakeLogs();
+        render({ job: job([container({ state: 'Unknown', ready: false })]) });
+        await toggle().trigger('click');
+        expect(wrapper!.get('[data-testid="log-status"]').text()).toMatch(/has not started \(Unknown\)/);
+        await wrapper!.setProps({ job: job([container({ state: 'Terminated', reason: 'Completed', ready: false })]) });
+        expect(readActionLogs).toHaveBeenCalledTimes(1);
+        reads[0]!.resolve('done\n');
+        await flushPromises();
+        await vi.advanceTimersByTimeAsync(LOG_POLL_MS * 5);
+        expect(readActionLogs).toHaveBeenCalledTimes(1);
+        expect(reads[0]!.signal.aborted).toBe(false);
+    });
+
     it('reads a finished container once more, then stops following it', async () => {
         const { reads, readActionLogs } = fakeLogs();
         render();

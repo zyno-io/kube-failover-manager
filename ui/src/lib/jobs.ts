@@ -73,8 +73,11 @@ export function containerFacts(c: ActionContainer): string {
     return parts.join(' · ');
 }
 
-/** A container that has never started has no logs. A restarted one has the previous run's output. */
-export const hasStarted = (c: ActionContainer): boolean => !(c.state === 'Waiting' && c.restartCount === 0);
+/**
+ * Whether the container has output to read. One that has never started has none; a restarted one has its previous
+ * run's output. `Unknown` (no status yet, typically an unscheduled pod) counts as not started.
+ */
+export const hasStarted = (c: ActionContainer): boolean => c.state === 'Running' || c.state === 'Terminated' || c.restartCount > 0;
 
 /** A terminated container's output no longer changes. */
 export const isSettled = (c: ActionContainer): boolean => c.state === 'Terminated';

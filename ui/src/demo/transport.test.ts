@@ -362,11 +362,16 @@ describe('demo action Jobs and logs', () => {
         expect(await status(logs('data', 'pxc', op.id, quorum.id!, pod.name, 'other'))).toBe(404);
         expect(await status(logs('data', 'pxc', op.id, op.actions[0]!.id!, pod.name, 'quorum-check'))).toBe(404);
 
-        const history = (await run(t.listOperations('data', 'pxc', {}))).operations.filter(o => o.id !== op.id);
-        const recorded = history.flatMap(o => o.actions.filter(a => a.job).map(a => ({ o, a })))[0]!;
-        expect(recorded.a.job!.pods).toBeUndefined();
-        expect(recorded.a.job!.grafanaLogsUrl).toBeTruthy();
-        expect(await status(logs('data', 'pxc', recorded.o.id, recorded.a.id!, 'x', 'quorum-check'))).toBe(404);
+        // A list reports only Job names, like the server; the live operation's pods come from getOperation.
+        const listed = (await run(t.listOperations('data', 'pxc', {}))).operations;
+        expect(listed.find(o => o.id === op.id)!.actions.find(a => a.id === quorum.id)!.job).toEqual({ name: quorum.job!.name });
+        const history = listed.filter(o => o.id !== op.id);
+        const withJob = history.find(o => o.actions.some(a => a.job))!;
+        const finished = await run(t.getOperation('data', 'pxc', withJob.id));
+        const recorded = finished.actions.find(a => a.job)!;
+        expect(recorded.job!.pods).toBeUndefined();
+        expect(recorded.job!.grafanaLogsUrl).toBeTruthy();
+        expect(await status(logs('data', 'pxc', finished.id, recorded.id!, 'x', 'quorum-check'))).toBe(404);
         // Older records predate action IDs and Job details and still read as they did.
         expect(history.some(o => o.actions.every(a => a.id === undefined && a.job === undefined))).toBe(true);
 

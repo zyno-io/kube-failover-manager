@@ -1,7 +1,10 @@
 <template>
     <div :id="panelId" class="log-panel" role="region" :aria-label="`Logs: ${container.name} in pod ${pod}`" data-testid="log-panel">
         <div class="log-head">
-            <p class="log-status" :class="{ problem: !!errorText }" role="status" data-testid="log-status">{{ statusText }}</p>
+            <p class="log-status" :class="{ problem: !!errorText }" data-testid="log-status">
+                <!-- Only state changes are announced; the read time changes every poll and stays out of the live region. -->
+                <span role="status">{{ statusText }}</span><template v-if="readAt"> {{ readAt }}</template>
+            </p>
             <button v-if="poller" type="button" class="btn sm ghost" :disabled="poller.fetching.value" @click="poller.refresh()">
                 <AppIcon :name="poller.fetching.value ? 'spinner' : 'refresh'" />Refresh
             </button>
@@ -55,11 +58,19 @@ function start() {
         ) ?? null;
 }
 
-watch(started, s => s && start(), { immediate: true });
-// Read once more as soon as the container finishes, so the final lines are not missed.
-watch(settled, (s, was) => {
-    if (s && !was) void poller.value?.refresh();
-});
+// One watcher, so a container that goes from waiting straight to terminated gets a single read. Once the poller
+// exists, a container that finishes gets one more read so its final lines are not missed (unless the server
+// already reported the pod gone).
+watch(
+    [started, settled],
+    ([hasOutput, finished], previous) => {
+        if (!hasOutput) return;
+        if (!scope) return start();
+        const p = poller.value;
+        if (finished && previous && !previous[1] && p && !p.gone.value) void p.refresh();
+    },
+    { immediate: true }
+);
 
 onScopeDispose(() => {
     scope?.stop();
@@ -75,15 +86,19 @@ const errorText = computed(() => {
 
 const statusText = computed(() => {
     const c = props.container;
-    if (!started.value) return `No output yet. The container has not started (${c.reason || 'Waiting'}).`;
+    if (!started.value) return `No output yet. The container has not started (${c.reason || c.state}).`;
     const p = poller.value;
     if (!p) return '';
     if (p.gone.value) return logErrorText(p.error.value!);
     if (errorText.value) return p.data.value ? `${errorText.value} Showing the last successful read.` : errorText.value;
     if (!p.data.value) return 'Reading logs…';
-    const at = p.lastSuccessAt.value === null ? '' : ` Read at ${formatTime(new Date(p.lastSuccessAt.value).toISOString())}.`;
-    if (settled.value) return `The container finished. This is its final output.${at}`;
-    return `Following recent output while this panel is open.${at}`;
+    if (settled.value) return 'The container finished. This is its final output.';
+    return 'Following recent output while this panel is open.';
+});
+
+const readAt = computed(() => {
+    const at = poller.value?.lastSuccessAt.value;
+    return at === null || at === undefined ? '' : `Read at ${formatTime(new Date(at).toISOString())}.`;
 });
 
 // Keep the view pinned to the newest line unless the operator scrolled up to read something.
