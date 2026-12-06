@@ -25,7 +25,12 @@ import (
 	"github.com/zyno-io/k8s-failover-manager/internal/controller"
 )
 
-const apiRoot = "/api/v1"
+const (
+	apiRoot      = "/api/v1"
+	httpsScheme  = "https"
+	operatorRole = "Operator"
+	stateRunning = "Running"
+)
 
 type Identity struct {
 	DisplayName string `json:"displayName"`
@@ -33,17 +38,22 @@ type Identity struct {
 }
 
 type Config struct {
-	Kube         client.Client
-	Authenticate func(context.Context, string) (Identity, error)
-	Origin       string
-	ClusterID    string
-	ClusterRole  string
-	Environment  string
-	Profiles     map[client.ObjectKey]string
-	SiteIDs      map[string]string
+	OpenPodLogs    PodLogReader
+	GrafanaURL     string
+	GrafanaLokiUID string
+	Kube           client.Client
+	Authenticate   func(context.Context, string) (Identity, error)
+	Origin         string
+	ClusterID      string
+	ClusterRole    string
+	Environment    string
+	Profiles       map[client.ObjectKey]string
+	SiteIDs        map[string]string
 }
 
 type Server struct {
+	openPodLogs  PodLogReader
+	grafana      *grafanaLogs
 	kube         client.Client
 	authenticate func(context.Context, string) (Identity, error)
 	origin       string
@@ -55,14 +65,19 @@ type Server struct {
 
 func New(cfg Config) (*Server, error) {
 	origin, err := url.Parse(cfg.Origin)
-	if err != nil || origin.Scheme != "https" || origin.Host == "" || cfg.Origin != "https://"+origin.Host {
+	if err != nil || origin.Scheme != httpsScheme || origin.Host == "" || cfg.Origin != "https://"+origin.Host {
 		return nil, fmt.Errorf("console requires a canonical HTTPS origin")
 	}
 	if cfg.Kube == nil || cfg.Authenticate == nil || cfg.ClusterID == "" || cfg.Environment == "" || len(cfg.Profiles) == 0 ||
 		(cfg.ClusterRole != "primary" && cfg.ClusterRole != "failover") {
 		return nil, fmt.Errorf("console requires an authenticated coordinator and explicit profiles")
 	}
+	grafana, err := newGrafanaLogs(cfg.GrafanaURL, cfg.GrafanaLokiUID, cfg.ClusterID)
+	if err != nil {
+		return nil, err
+	}
 	return &Server{
+		openPodLogs: cfg.OpenPodLogs, grafana: grafana,
 		kube: cfg.Kube, authenticate: cfg.Authenticate, origin: cfg.Origin, environment: cfg.Environment,
 		coordinator: controller.FailoverServiceReconciler{ClusterID: cfg.ClusterID, ClusterRole: cfg.ClusterRole},
 		profiles:    cfg.Profiles, siteIDs: cfg.SiteIDs,
@@ -81,6 +96,7 @@ func (s *Server) Handler(static http.Handler) http.Handler {
 	mux.HandleFunc("GET "+base, s.secure(s.getService))
 	mux.HandleFunc("GET "+operations, s.secure(s.listOperations))
 	mux.HandleFunc("GET "+oneOperation, s.secure(s.getOperation))
+	mux.HandleFunc("GET "+oneOperation+"/actions/{actionId}/logs", s.secure(s.readActionLogs))
 	mux.HandleFunc("POST "+operations, s.secure(s.submitOperation))
 	mux.HandleFunc("POST "+oneOperation+"/recovery-approval", s.secure(s.approveRecovery))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
@@ -111,7 +127,7 @@ func (s *Server) secure(next endpoint) http.HandlerFunc {
 			problem(w, http.StatusUnauthorized, "session-expired", "Cloudflare Access sign-in required")
 			return
 		}
-		if r.Method == http.MethodPost && (r.Header.Get("Origin") != s.origin || identity.Role != "Operator") {
+		if r.Method == http.MethodPost && (r.Header.Get("Origin") != s.origin || identity.Role != operatorRole) {
 			problem(w, http.StatusForbidden, "forbidden", "Operator access and the console origin are required")
 			return
 		}
@@ -281,6 +297,7 @@ func (s *Server) getOperation(w http.ResponseWriter, r *http.Request, _ Identity
 	} else if op == nil {
 		problem(w, http.StatusNotFound, "not-found", "Operation not found")
 	} else {
+		s.enrichActions(r.Context(), fs, op)
 		write(w, http.StatusOK, op)
 	}
 }
@@ -392,7 +409,7 @@ func awaitingRecoveryApproval(fs *failover.FailoverService, op *operation) *fail
 	transition := fs.Status.Transition
 	if transition == nil || transition.Operation == nil || fs.Spec.Operation == nil ||
 		*fs.Spec.Operation != *transition.Operation || operationID(transition.Operation) != op.ID ||
-		transition.Phase != failover.PhaseExecutingPreActions || op.State != "Running" ||
+		transition.Phase != failover.PhaseExecutingPreActions || op.State != stateRunning ||
 		!fs.DeletionTimestamp.IsZero() || !meta.IsStatusConditionTrue(fs.Status.Conditions, failover.ConditionRecoveryApprovalRequired) {
 		return nil
 	}

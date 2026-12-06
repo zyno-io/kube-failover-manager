@@ -318,3 +318,59 @@ describe('demo emergency failover', () => {
         expect(await status(approve('data', 'postgresql', id, op.revision!, 'rp-x'))).toBe(409);
     });
 });
+
+describe('demo action Jobs and logs', () => {
+    const logs = (ns: string, name: string, opId: string, actionId: string, pod: string, container: string) => t.readActionLogs(ns, name, opId, actionId, { pod, container });
+
+    it('reports the restore Job pulling its image, backing off, running and completing, and reads logs only once it runs', async () => {
+        const js = await svc('messaging', 'jetstream');
+        const id = (await submit('messaging', 'jetstream', 'Failover', js.revision)).operation.id;
+        const seen: string[] = [];
+        let refused: number | string = 0;
+        let text = '';
+        for (let i = 0; i < 40; i++) {
+            await vi.advanceTimersByTimeAsync(500);
+            const op = await run(t.getOperation('messaging', 'jetstream', id));
+            expect(op.actions.every(a => typeof a.id === 'string')).toBe(true);
+            const restore = op.actions.find(a => a.job?.name.startsWith('nats-restore-snapshot-'));
+            const pod = restore?.job?.pods?.[0];
+            const c = pod?.containers[0];
+            if (!restore || !pod || !c) continue;
+            expect(c.image).toBe('registry.demo.invalid/kfm/nats-restore:2.10');
+            expect(restore.job!.grafanaLogsUrl).toMatch(/^https:\/\/grafana\.demo\.invalid\/explore\?/);
+            const label = c.state === 'Waiting' ? c.reason! : c.state;
+            if (seen.at(-1) !== label) seen.push(label);
+            if (c.state === 'Waiting' && !refused) refused = await status(logs('messaging', 'jetstream', id, restore.id!, pod.name, c.name));
+            if (c.state === 'Running') text = (await run(logs('messaging', 'jetstream', id, restore.id!, pod.name, c.name))).text;
+        }
+        expect(seen).toEqual(['ContainerCreating', 'ErrImagePull', 'ImagePullBackOff', 'Running', 'Terminated']);
+        expect(refused).toBe(409);
+        expect(text).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z Fetching snapshot/);
+    });
+
+    it('serves the halted PXC check Job logs to Operators only, and never for unknown pods or finished operations', async () => {
+        const pxc = await svc('data', 'pxc');
+        const op = await run(t.getOperation('data', 'pxc', pxc.operationId!));
+        const quorum = op.actions.find(a => a.state === 'Failed')!;
+        const pod = quorum.job!.pods![0]!;
+        expect(pod.phase).toBe('Failed');
+        expect(pod.containers[0]).toMatchObject({ name: 'quorum-check', state: 'Terminated', reason: 'Error' });
+        const read = await run(logs('data', 'pxc', op.id, quorum.id!, pod.name, 'quorum-check'));
+        expect(read.text).toContain('ERROR: quorum was not reached within 90 s.');
+
+        expect(await status(logs('data', 'pxc', op.id, quorum.id!, 'other-pod', 'quorum-check'))).toBe(404);
+        expect(await status(logs('data', 'pxc', op.id, quorum.id!, pod.name, 'other'))).toBe(404);
+        expect(await status(logs('data', 'pxc', op.id, op.actions[0]!.id!, pod.name, 'quorum-check'))).toBe(404);
+
+        const history = (await run(t.listOperations('data', 'pxc', {}))).operations.filter(o => o.id !== op.id);
+        const recorded = history.flatMap(o => o.actions.filter(a => a.job).map(a => ({ o, a })))[0]!;
+        expect(recorded.a.job!.pods).toBeUndefined();
+        expect(recorded.a.job!.grafanaLogsUrl).toBeTruthy();
+        expect(await status(logs('data', 'pxc', recorded.o.id, recorded.a.id!, 'x', 'quorum-check'))).toBe(404);
+        // Older records predate action IDs and Job details and still read as they did.
+        expect(history.some(o => o.actions.every(a => a.id === undefined && a.job === undefined))).toBe(true);
+
+        demoControls.role = 'Viewer';
+        expect(await status(logs('data', 'pxc', op.id, quorum.id!, pod.name, 'quorum-check'))).toBe(403);
+    });
+});

@@ -177,6 +177,41 @@ paths:
         '401': { $ref: '#/components/responses/NotSignedIn' }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/services/{namespace}/{name}/operations/{operationId}/actions/{actionId}/logs:
+    parameters:
+      - $ref: '#/components/parameters/Namespace'
+      - $ref: '#/components/parameters/ServiceName'
+      - name: operationId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: actionId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: readActionLogs
+      summary: Read the latest logs for a container owned by an action's Job
+      parameters:
+        - name: pod
+          in: query
+          required: true
+          schema: { type: string }
+        - name: container
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: A bounded recent log snapshot. Refresh while the pod is present to follow new output.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActionLogs' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/services/{namespace}/{name}/operations/{operationId}/recovery-approval:
     parameters:
       - $ref: '#/components/parameters/Namespace'
@@ -440,14 +475,55 @@ components:
       type: object
       required: [label, phase, state]
       properties:
+        id:
+          type: string
+          description: Stable address of this action within the operation.
         label: { type: string }
         phase: { $ref: '#/components/schemas/Phase' }
         state: { type: string, enum: [Pending, Running, Succeeded, Failed, Skipped] }
         summary:
           type: string
-          description: Server-mapped public action result. Never raw logs or command output.
+          description: Server-mapped public action result.
         startedAt: { type: string, format: date-time }
         completedAt: { type: string, format: date-time }
+        job: { $ref: '#/components/schemas/ActionJob' }
+    ActionJob:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        pods:
+          type: array
+          items: { $ref: '#/components/schemas/ActionPod' }
+        grafanaLogsUrl:
+          type: string
+          format: uri
+          description: Grafana Explore query scoped to this Job and its action time window.
+    ActionPod:
+      type: object
+      required: [name, phase, containers]
+      properties:
+        name: { type: string }
+        phase: { type: string }
+        reason: { type: string }
+        containers:
+          type: array
+          items: { $ref: '#/components/schemas/ActionContainer' }
+    ActionContainer:
+      type: object
+      required: [name, image, state, ready, restartCount]
+      properties:
+        name: { type: string }
+        image: { type: string }
+        state: { type: string, enum: [Waiting, Running, Terminated, Unknown] }
+        reason: { type: string }
+        ready: { type: boolean }
+        restartCount: { type: integer, minimum: 0 }
+    ActionLogs:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string }
     Operation:
       type: object
       required: [id, mode, target, state, requestedAt, actions]
@@ -491,6 +567,7 @@ components:
           type: string
           enum:
             - invalid-request
+            - logs-unavailable
             - session-expired
             - forbidden
             - not-found

@@ -101,7 +101,7 @@
                         <RouterLink class="btn sm" :to="operationPath(namespace, name, current.id)">Open <AppIcon name="chevron-right" /></RouterLink>
                     </div>
                 </div>
-                <div class="card-body"><ActionSteps :operation="current" /></div>
+                <div class="card-body"><ActionSteps :operation="current" :namespace="namespace" :name="name" /></div>
             </section>
 
             <section class="card" aria-labelledby="sites-h">

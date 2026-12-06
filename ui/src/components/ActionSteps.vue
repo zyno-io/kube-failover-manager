@@ -11,7 +11,7 @@
             <li v-for="g in groups" :key="g.phase" class="phase" :class="{ current: operation.state === 'Running' && operation.phase === g.phase }">
                 <h4>{{ phaseLabel(g.phase) }}</h4>
                 <ol class="actions">
-                    <li v-for="(a, i) in g.actions" :key="i" class="action" :class="a.state.toLowerCase()" :aria-current="a.state === 'Running' ? 'step' : undefined">
+                    <li v-for="(a, i) in g.actions" :key="a.id ?? i" class="action" :class="a.state.toLowerCase()" :aria-current="a.state === 'Running' ? 'step' : undefined">
                         <StatusTag :badge="actionStateBadge(a.state)" />
                         <div class="action-main">
                             <p class="action-label">{{ a.label }}</p>
@@ -20,6 +20,7 @@
                                 <template v-if="a.startedAt">Started <time :datetime="a.startedAt">{{ formatTime(a.startedAt) }}</time></template>
                                 <template v-if="a.completedAt"> · finished <time :datetime="a.completedAt">{{ formatTime(a.completedAt) }}</time></template>
                             </p>
+                            <ActionJobStatus v-if="actionJob(a)" :job="actionJob(a)!" :action="a" :operation-id="operation.id" :namespace="namespace" :name="name" />
                         </div>
                     </li>
                 </ol>
@@ -34,11 +35,14 @@ import { computed } from 'vue';
 import type { Action, Operation, Phase } from '@/api/types';
 import { actionStateBadge, PHASE_ORDER, phaseLabel } from '@/lib/labels';
 import { formatTime } from '@/lib/format';
+import { actionJob } from '@/lib/jobs';
 import { progressOf } from '@/lib/operations';
 
+import ActionJobStatus from './ActionJobStatus.vue';
 import StatusTag from './StatusTag.vue';
 
-const props = defineProps<{ operation: Operation }>();
+// namespace and name address live log reads; without them Job actions still show their Kubernetes state.
+const props = defineProps<{ operation: Operation; namespace?: string; name?: string }>();
 
 const progress = computed(() => progressOf(props.operation));
 const done = computed(() => progress.value.done);
@@ -150,6 +154,7 @@ const groups = computed(() => {
 }
 
 .action-main {
+    flex: 1;
     min-width: 0;
 }
 

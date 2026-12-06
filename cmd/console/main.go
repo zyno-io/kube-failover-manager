@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -15,8 +16,11 @@ import (
 	"syscall"
 	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
+	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -73,7 +77,8 @@ func run(ctx context.Context) error {
 		return err
 	}
 	scheme := runtime.NewScheme()
-	if err := failover.AddToScheme(scheme); err != nil {
+	schemes := runtime.SchemeBuilder{failover.AddToScheme, batchv1.AddToScheme, corev1.AddToScheme}
+	if err := schemes.AddToScheme(scheme); err != nil {
 		return err
 	}
 	config, err := rest.InClusterConfig()
@@ -85,7 +90,15 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	core, err := coreclient.NewForConfig(config)
+	if err != nil {
+		return err
+	}
 	api, err := console.New(console.Config{
+		OpenPodLogs: func(ctx context.Context, namespace, pod string, options *corev1.PodLogOptions) (io.ReadCloser, error) {
+			return core.Pods(namespace).GetLogs(pod, options).Stream(ctx)
+		},
+		GrafanaURL: os.Getenv("KFM_GRAFANA_URL"), GrafanaLokiUID: os.Getenv("KFM_GRAFANA_LOKI_UID"),
 		Kube: kube, Authenticate: authenticate, Profiles: profiles,
 		Origin: os.Getenv("KFM_CONSOLE_ORIGIN"), Environment: os.Getenv("KFM_CONSOLE_ENVIRONMENT"),
 		ClusterID: os.Getenv("CLUSTER_ID"), ClusterRole: os.Getenv("CLUSTER_ROLE"),

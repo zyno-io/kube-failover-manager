@@ -84,10 +84,10 @@
                 <div class="card-header">
                     <div>
                         <h2 id="steps-h">Actions</h2>
-                        <p>Results mapped by the controller. Raw command output is never shown.</p>
+                        <p>Results mapped by the controller. Job actions show their pods and containers; open a container's logs to follow its recent output.</p>
                     </div>
                 </div>
-                <div class="card-body"><ActionSteps :operation="operation" /></div>
+                <div class="card-body"><ActionSteps :operation="operation" :namespace="namespace" :name="name" /></div>
             </section>
 
             <section class="card" aria-labelledby="facts-h">
@@ -99,9 +99,9 @@
                     </div>
                     <div>
                         <dt>Service</dt>
-                        <dd>
+                        <dd class="fact-pair">
                             <RouterLink :to="{ name: 'service', params: { namespace, name } }">{{ service?.label ?? name }}</RouterLink>
-                            <span class="muted"> <code>{{ namespace }}/{{ name }}</code></span>
+                            <span class="muted"><code>{{ namespace }}/{{ name }}</code></span>
                         </dd>
                     </div>
                     <div>

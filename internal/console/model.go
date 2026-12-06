@@ -46,6 +46,8 @@ type service struct {
 }
 
 type action struct {
+	ID          string                 `json:"id"`
+	Job         *actionJob             `json:"job,omitempty"`
 	Label       string                 `json:"label"`
 	Phase       failover.FailoverPhase `json:"phase"`
 	State       string                 `json:"state"`
@@ -101,13 +103,24 @@ func revision(fs *failover.FailoverService) string {
 
 func actions(pre, post []failover.ActionResult) []action {
 	results := make([]action, 0, len(pre)+len(post))
-	for _, result := range pre {
-		results = append(results, action{result.Name, failover.PhaseExecutingPreActions, result.Status, result.StartedAt, result.CompletedAt})
+	for i, result := range pre {
+		results = append(results, actionView("pre", i, failover.PhaseExecutingPreActions, result))
 	}
-	for _, result := range post {
-		results = append(results, action{result.Name, failover.PhaseExecutingPostActions, result.Status, result.StartedAt, result.CompletedAt})
+	for i, result := range post {
+		results = append(results, actionView("post", i, failover.PhaseExecutingPostActions, result))
 	}
 	return results
+}
+
+func actionView(prefix string, index int, phase failover.FailoverPhase, result failover.ActionResult) action {
+	view := action{
+		ID: prefix + "-" + strconv.Itoa(index), Label: result.Name, Phase: phase, State: result.Status,
+		StartedAt: result.StartedAt, CompletedAt: result.CompletedAt,
+	}
+	if result.JobName != "" {
+		view.Job = &actionJob{Name: result.JobName}
+	}
+	return view
 }
 
 func queuedRequest(fs *failover.FailoverService) *failover.OperationRequest {
@@ -129,7 +142,7 @@ func liveOperation(fs *failover.FailoverService, now time.Time) *operation {
 		if transition.StartedAt != nil {
 			start = transition.StartedAt.Time
 		}
-		state := "Running"
+		state := stateRunning
 		if meta.IsStatusConditionTrue(fs.Status.Conditions, failover.ConditionActionFailed) {
 			state = "Halted"
 		}

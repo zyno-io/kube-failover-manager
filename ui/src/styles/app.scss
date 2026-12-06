@@ -90,6 +90,16 @@ dl.facts {
     }
 }
 
+// A display label beside its identifier (e.g. a service link and its namespace/name). Vue drops
+// template whitespace between the two, so the gap must come from layout, not a text space.
+.fact-pair {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+    min-width: 0;
+}
+
 .card-header > div > p {
     max-width: 70ch;
 }

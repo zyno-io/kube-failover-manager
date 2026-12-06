@@ -1,5 +1,32 @@
 # Monitoring
 
+## Console action logs
+
+An operation's action details show the current Job pods, including
+container startup, image pull, running, and exit states. The console reads
+up to 200 lines and 64 KiB of timestamped output per request. Operators can
+follow the latest output while the operation remains active. The console
+service account needs `get` on Jobs, `get` and `list` on Pods, and `get` on
+`pods/log` in the configured profile namespaces. The API checks the
+operation, Job owner, Pod owner, and container before returning logs.
+
+For history, ship action logs to a Loki server with the desired retention.
+The [Alloy example](../../examples/action-logs/config.alloy) selects Pods
+marked `kfm.zyno.io/action-job=true` and copies Kubernetes' Job name label
+to `kfm_action_job`. Run a collector in the coordinator cluster with
+`get`, `list`, and `watch` on Pods and `get` on `pods/log` in the
+configured namespaces. Set `KFM_ACTION_NAMESPACES` to the comma-separated
+namespace list and `CLUSTER_ID` to the same value as the console. Set
+`KFM_LOKI_PUSH_URL` and supply the TLS trust bundle and optional client
+identity through the example's file environment variables.
+
+After verifying ingestion, set `KFM_GRAFANA_URL` to the HTTPS Grafana
+base URL and `KFM_GRAFANA_LOKI_UID` to the Loki data source UID in the
+console. Each Job's history links to its exact cluster, namespace, Job,
+and action time window in Grafana Explore. Grafana enforces its own access
+and retention. Only logs ingested by Loki can appear after Kubernetes
+cleans up the Job pods.
+
 ## Key Metrics to Watch
 
 ### Failover State

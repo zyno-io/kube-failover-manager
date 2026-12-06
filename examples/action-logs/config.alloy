@@ -1,0 +1,67 @@
+discovery.kubernetes "action_pods" {
+  role = "pod"
+
+  namespaces {
+    names = string.split(sys.env("KFM_ACTION_NAMESPACES"), ",")
+  }
+
+  selectors {
+    role  = "pod"
+    label = "kfm.zyno.io/action-job=true"
+  }
+}
+
+discovery.relabel "action_pods" {
+  targets = discovery.kubernetes.action_pods.targets
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_controller_kind"]
+    regex         = "Job"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_batch_kubernetes_io_job_name"]
+    regex         = ".+"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_batch_kubernetes_io_job_name"]
+    target_label  = "kfm_action_job"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_namespace"]
+    target_label  = "namespace"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_name"]
+    target_label  = "pod"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_container_name"]
+    target_label  = "container"
+  }
+}
+
+loki.source.kubernetes "action_pods" {
+  targets    = discovery.relabel.action_pods.output
+  forward_to = [loki.write.kfm.receiver]
+}
+
+loki.write "kfm" {
+  external_labels = { cluster = sys.env("CLUSTER_ID") }
+
+  endpoint {
+    url = sys.env("KFM_LOKI_PUSH_URL")
+
+    tls_config {
+      ca_file   = sys.env("KFM_LOKI_CA_FILE")
+      cert_file = sys.env("KFM_LOKI_CERT_FILE")
+      key_file  = sys.env("KFM_LOKI_KEY_FILE")
+    }
+  }
+}

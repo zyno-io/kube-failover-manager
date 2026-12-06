@@ -1,4 +1,10 @@
-import type { Operation, OperationPage, OperationRequest, RecoveryApprovalRequest, Service, ServiceList, Session } from './types';
+import type { ActionLogs, Operation, OperationPage, OperationRequest, RecoveryApprovalRequest, Service, ServiceList, Session } from './types';
+
+/** Which container of an action's Job pod to read. */
+export interface ActionLogTarget {
+    pod: string;
+    container: string;
+}
 
 export interface ReadOptions {
     signal?: AbortSignal;
@@ -35,6 +41,8 @@ export interface ConsoleTransport {
     getService(namespace: string, name: string, o?: ReadOptions): Promise<Service>;
     listOperations(namespace: string, name: string, query: { cursor?: string; limit?: number }, o?: ReadOptions): Promise<OperationPage>;
     getOperation(namespace: string, name: string, operationId: string, o?: ReadOptions): Promise<Operation>;
+    /** A bounded snapshot of the latest output of one container in an action's Job pod. A read only; callers re-read to follow. */
+    readActionLogs(namespace: string, name: string, operationId: string, actionId: string, target: ActionLogTarget, o?: ReadOptions): Promise<ActionLogs>;
     /** A single conditional write. Callers must never invoke this again without an explicit user action. */
     submitOperation(namespace: string, name: string, args: { ifMatch: string; body: OperationRequest }, o?: ReadOptions): Promise<SubmitResult>;
     /** A single conditional write of an exact recovery-point approval. Never retried without a fresh read and confirmation. */

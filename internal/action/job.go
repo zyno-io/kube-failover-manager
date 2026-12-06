@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -183,13 +184,17 @@ func (e *JobExecutor) buildJob(name, namespace string, spec *failoverv1alpha1.Jo
 		objectMeta.OwnerReferences = []metav1.OwnerReference{*ownerRef}
 	}
 
+	podLabels := map[string]string{}
+	maps.Copy(podLabels, spec.PodLabels)
+	podLabels["kfm.zyno.io/action-job"] = "true"
+
 	job := &batchv1.Job{
 		ObjectMeta: objectMeta,
 		Spec: batchv1.JobSpec{
 			ActiveDeadlineSeconds: &activeDeadline,
 			BackoffLimit:          &backoffLimit,
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: spec.PodLabels},
+				ObjectMeta: metav1.ObjectMeta{Labels: podLabels},
 				Spec: corev1.PodSpec{
 					RestartPolicy:                corev1.RestartPolicyNever,
 					ServiceAccountName:           spec.ServiceAccountName,
