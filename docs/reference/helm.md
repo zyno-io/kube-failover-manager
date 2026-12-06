@@ -131,12 +131,12 @@ failoverConfig:
   remoteKubeconfigNamespace: k8s-failover-manager-system
 
 image:
-  repository: ghcr.io/zyno-io/k8s-failover-manager
+  repository: ghcr.io/zyno-io/kube-failover-manager
   tag: v1.0.0
 
 connectionKiller:
   image:
-    repository: ghcr.io/zyno-io/k8s-failover-manager-connection-killer
+    repository: ghcr.io/zyno-io/kube-failover-manager-connection-killer
     tag: v1.0.0
 ```
 
@@ -150,12 +150,12 @@ failoverConfig:
   remoteKubeconfigNamespace: k8s-failover-manager-system
 
 image:
-  repository: ghcr.io/zyno-io/k8s-failover-manager
+  repository: ghcr.io/zyno-io/kube-failover-manager
   tag: v1.0.0
 
 connectionKiller:
   image:
-    repository: ghcr.io/zyno-io/k8s-failover-manager-connection-killer
+    repository: ghcr.io/zyno-io/kube-failover-manager-connection-killer
     tag: v1.0.0
 
 serviceMonitor:

@@ -124,7 +124,7 @@ The connection killer DaemonSet is configured in the Helm values:
 connectionKiller:
   enabled: true
   image:
-    repository: ghcr.io/zyno-io/k8s-failover-manager-connection-killer
+    repository: ghcr.io/zyno-io/kube-failover-manager-connection-killer
     tag: latest
   resources:
     limits:

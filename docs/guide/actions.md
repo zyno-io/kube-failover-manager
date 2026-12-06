@@ -79,8 +79,10 @@ contain privileged service accounts or Secrets.
 
 #### Vultr reserved IPs
 
-Build the adapter with `docker build -f Dockerfile.vultr-reserved-ip .` and
-reference its published image digest. Create a ConfigMap containing
+Use the published `ghcr.io/zyno-io/kube-failover-manager-helpers` image
+pinned by digest. It includes the Vultr executable, SQL handoff tools, and the
+Python NATS client used by mounted JetStream scripts. Select the Job's
+executable with `command`. Create a ConfigMap containing
 `reservation.json` with `reservationID`, `region`, and the exact
 `prefix` (for example, a reserved IPv4 address with `/32`). Provision
 `vultr-credentials` through the normal Secret delivery path.
@@ -89,7 +91,8 @@ reference its published image digest. Create a ConfigMap containing
 - name: verify-reserved-ip
   required: true
   job:
-    image: <published-adapter-image-at-digest>
+    image: ghcr.io/zyno-io/kube-failover-manager-helpers@sha256:<digest>
+    command: [/vultr-reserved-ip]
     automountServiceAccountToken: false
     workingDir: /inputs
     args: [-config, reservation.json]

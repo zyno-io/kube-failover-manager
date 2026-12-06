@@ -1,0 +1,17 @@
+FROM --platform=$BUILDPLATFORM golang:1.26 AS builder
+ARG TARGETOS
+ARG TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY cmd/vultr-reserved-ip ./cmd/vultr-reserved-ip
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} GOTOOLCHAIN=local \
+    go build -trimpath -o /vultr-reserved-ip ./cmd/vultr-reserved-ip
+
+FROM docker.io/alpine/k8s@sha256:be3e72d367419349b77ac6bae2cbb3106f475db746a4b2abad80684d429bd9c2
+RUN apk add --no-cache postgresql-client py3-pip \
+    && pip install --no-cache-dir --break-system-packages nats-py==2.12.0
+COPY --from=builder /vultr-reserved-ip /
+COPY examples/sql-planned/handoff.py /opt/k8s-failover-manager/handoff.py
+COPY examples/sql-planned/probe.py /probes/probe.py
+USER 65532:65532
+ENTRYPOINT []

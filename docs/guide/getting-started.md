@@ -20,8 +20,8 @@ helm install k8s-failover-manager ./charts/k8s-failover-manager \
   --set failoverConfig.clusterId=cluster-1 \
   --set failoverConfig.remoteKubeconfigSecret=remote-kubeconfig \
   --set failoverConfig.remoteKubeconfigNamespace=k8s-failover-manager-system \
-  --set image.repository=ghcr.io/zyno-io/k8s-failover-manager \
-  --set connectionKiller.image.repository=ghcr.io/zyno-io/k8s-failover-manager-connection-killer
+  --set image.repository=ghcr.io/zyno-io/kube-failover-manager \
+  --set connectionKiller.image.repository=ghcr.io/zyno-io/kube-failover-manager-connection-killer
 ```
 
 On the failover cluster, install with:
@@ -34,8 +34,8 @@ helm install k8s-failover-manager ./charts/k8s-failover-manager \
   --set failoverConfig.clusterId=cluster-2 \
   --set failoverConfig.remoteKubeconfigSecret=remote-kubeconfig \
   --set failoverConfig.remoteKubeconfigNamespace=k8s-failover-manager-system \
-  --set image.repository=ghcr.io/zyno-io/k8s-failover-manager \
-  --set connectionKiller.image.repository=ghcr.io/zyno-io/k8s-failover-manager-connection-killer
+  --set image.repository=ghcr.io/zyno-io/kube-failover-manager \
+  --set connectionKiller.image.repository=ghcr.io/zyno-io/kube-failover-manager-connection-killer
 ```
 
 ### Verify Installation
