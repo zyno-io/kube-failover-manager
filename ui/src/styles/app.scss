@@ -1,0 +1,130 @@
+// KFM's own layout and table styles, built on the Thinpost tokens and primitives in thinpost.scss.
+
+.page {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    width: calc(100% - 40px);
+    max-width: 1120px;
+    min-width: 0;
+    margin: 20px auto 56px;
+}
+
+@media (max-width: 640px) {
+    .page {
+        width: calc(100% - 24px);
+        margin-top: 14px;
+    }
+}
+
+// Tables
+
+.table-wrap {
+    overflow-x: auto;
+}
+
+table.data {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+
+    th,
+    td {
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--border);
+        text-align: left;
+        vertical-align: middle;
+    }
+
+    thead th {
+        background: var(--surface-2);
+        color: var(--text-3);
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    tbody th {
+        font-weight: 500;
+    }
+
+    tbody tr:last-child > * {
+        border-bottom: 0;
+    }
+
+    tbody tr:hover > * {
+        background: var(--surface-hover);
+    }
+
+    .num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+    }
+}
+
+.card > .table-wrap:first-child table thead th:first-child {
+    border-top-left-radius: var(--radius-lg);
+}
+
+.card > .table-wrap:first-child table thead th:last-child {
+    border-top-right-radius: var(--radius-lg);
+}
+
+// Label/value facts
+
+dl.facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 14px 24px;
+    margin: 0;
+
+    dt {
+        color: var(--text-3);
+        font-size: 12px;
+    }
+
+    dd {
+        margin: 3px 0 0;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+    }
+}
+
+.card-header > div > p {
+    max-width: 70ch;
+}
+
+// Narrow screens: tables become card lists (the wide markup is hidden, so assistive tech reads only one of them).
+
+@media (max-width: 720px) {
+    .hide-narrow {
+        display: none;
+    }
+}
+
+.show-narrow {
+    display: none;
+}
+
+@media (max-width: 720px) {
+    .show-narrow {
+        display: block;
+    }
+}
+
+@media (max-width: 640px) {
+    .card-header {
+        flex-wrap: wrap;
+        padding: 12px 14px;
+    }
+
+    .card-body {
+        padding: 14px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    * {
+        scroll-behavior: auto !important;
+    }
+}

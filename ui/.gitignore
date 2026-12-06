@@ -1,0 +1,9 @@
+node_modules/
+# Build output
+dist/
+dist-demo/
+# Generated from ../api/console/openapi.yaml by `npm run codegen`; never edit or commit.
+src/openapi-client-generated/
+*.tsbuildinfo
+.vite/
+coverage/
