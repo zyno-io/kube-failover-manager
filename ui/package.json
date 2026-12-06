@@ -1,0 +1,56 @@
+{
+    "name": "kfm-console-ui",
+    "private": true,
+    "version": "0.0.0",
+    "type": "module",
+    "description": "Kube Failover Manager console: Vue SPA served from the same origin as the /api/v1 console API.",
+    "engines": {
+        "node": ">=26"
+    },
+    "scripts": {
+        "codegen": "generate-openapi-client ../api/console/openapi.yaml ./src/openapi-client-generated",
+        "predev": "npm run codegen",
+        "dev": "vite",
+        "predev:demo": "npm run codegen",
+        "dev:demo": "vite --mode demo",
+        "typecheck": "npm run codegen && vue-tsc --noEmit",
+        "build": "npm run codegen && vue-tsc --noEmit && vite build",
+        "build:demo": "npm run codegen && vue-tsc --noEmit && vite build --mode demo --outDir dist-demo",
+        "preview": "vite preview",
+        "test": "npm run codegen && vitest run"
+    },
+    "dependencies": {
+        "@fontsource-variable/inter": "^5.3.0",
+        "@zyno-io/vue-foundation": "^4.40.1",
+        "date-fns": "^3.6.0",
+        "lodash": "^4.18.1",
+        "vue": "^3.5.47",
+        "vue-router": "^5.6.1"
+    },
+    "devDependencies": {
+        "@types/node": "^26.6.11",
+        "@vitejs/plugin-vue": "^6.1.1",
+        "@vue/test-utils": "^2.6.0",
+        "@zyno-io/openapi-client-codegen": "^2.11.0",
+        "happy-dom": "^21.0.4",
+        "sass-embedded": "^1.108.2",
+        "typescript": "^6.0.3",
+        "vite": "^8.4.1",
+        "vitest": "^5.1.2",
+        "vue-tsc": "^3.4.0"
+    },
+    "overrides": {
+        "@hey-api/shared": {
+            "cross-spawn": "^7.1.1"
+        },
+        "@hey-api/json-schema-ref-parser": {
+            "js-yaml": "^4.3.2"
+        },
+        "editorconfig": {
+            "minimatch": "^11.0.8"
+        },
+        "js-beautify": {
+            "glob": "^14.0.6"
+        }
+    }
+}

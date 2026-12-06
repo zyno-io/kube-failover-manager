@@ -1,0 +1,347 @@
+openapi: 3.0.3
+info:
+  title: Kube Failover Manager Console API
+  version: 1.0.0
+  description: Coordinator-local service state and operator-triggered planned handoffs.
+servers:
+  - url: /
+security:
+  - sessionCookie: []
+paths:
+  /api/v1/session:
+    get:
+      operationId: getSession
+      summary: Get the current console session
+      responses:
+        '200':
+          description: The signed-in operator and this installation's environment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/session/login:
+    get:
+      operationId: startSignIn
+      summary: Redirect to the identity provider
+      security: []
+      parameters:
+        - name: returnTo
+          in: query
+          description: Optional same-origin relative console path.
+          schema: { type: string, maxLength: 2048 }
+      responses:
+        '303': { description: Redirect to the configured identity provider }
+        '400': { $ref: '#/components/responses/Problem' }
+  /api/v1/session/logout:
+    post:
+      operationId: signOut
+      summary: End the console session
+      responses:
+        '204': { description: Session removed }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/services:
+    get:
+      operationId: listServices
+      summary: List services on this coordinator
+      responses:
+        '200':
+          description: The authorized service inventory for this coordinator
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceList' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/services/{namespace}/{name}:
+    parameters:
+      - $ref: '#/components/parameters/Namespace'
+      - $ref: '#/components/parameters/ServiceName'
+    get:
+      operationId: getService
+      summary: Get service state and planned targets
+      responses:
+        '200':
+          description: Service state and the current confirmation revision
+          headers:
+            ETag:
+              description: Strong service revision, including quotes.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Service' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/services/{namespace}/{name}/operations:
+    parameters:
+      - $ref: '#/components/parameters/Namespace'
+      - $ref: '#/components/parameters/ServiceName'
+    get:
+      operationId: listOperations
+      summary: List operations for a service
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: string, maxLength: 512 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Operations newest first, including any request queued for this service
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperationPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    post:
+      operationId: submitOperation
+      summary: Submit a planned handoff
+      description: Conditionally submit a planned handoff. A 202 receipt does not confirm writer or traffic activation.
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OperationRequest' }
+      responses:
+        '200':
+          description: Readback of the operation matching this request ID and target
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operation' }
+        '202':
+          description: The operation request was recorded on the authoritative profile
+          headers:
+            Location:
+              description: Relative URL of the operation resource.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operation' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412':
+          description: The confirmed service revision has changed
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '428':
+          description: If-Match is required
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/services/{namespace}/{name}/operations/{operationId}:
+    parameters:
+      - $ref: '#/components/parameters/Namespace'
+      - $ref: '#/components/parameters/ServiceName'
+      - name: operationId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getOperation
+      summary: Get operation state and action results
+      responses:
+        '200':
+          description: Recorded request, in-flight transition, or historical operation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operation' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-kfm-session
+  parameters:
+    Namespace:
+      name: namespace
+      in: path
+      required: true
+      schema: { type: string, maxLength: 63, pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' }
+    ServiceName:
+      name: name
+      in: path
+      required: true
+      schema: { type: string, maxLength: 63, pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' }
+  responses:
+    Problem:
+      description: Invalid request
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotSignedIn:
+      description: Sign-in required
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: The operator or request origin is forbidden
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Resource not found or outside the caller's authorized inventory
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: A pending operation, ineligible target, or request ID conflict prevents submission
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unavailable:
+      description: The authoritative state could not be read
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    Session:
+      type: object
+      required: [user, environment, coordinatorClusterId]
+      properties:
+        user:
+          type: object
+          required: [displayName, role]
+          properties:
+            displayName: { type: string }
+            role: { type: string, enum: [Viewer, Operator] }
+        environment: { type: string, example: Staging }
+        coordinatorClusterId: { type: string, example: zc-stgfo-trusted }
+    Site:
+      type: string
+      enum: [Primary, Failover]
+      description: Failover is the standby-side target for this profile.
+    Readiness:
+      type: string
+      enum: [Ready, NotReady, Unknown]
+    Phase:
+      type: string
+      enum: [ExecutingPreActions, UpdatingResources, FlushingConnections, ExecutingPostActions]
+    Capability:
+      type: object
+      required: [target, allowed]
+      properties:
+        target: { $ref: '#/components/schemas/Site' }
+        allowed: { type: boolean }
+        reason:
+          type: string
+          enum: [ReadOnly, UnsupportedProfile, Busy, NotReady, AlreadyActive, StateUnverified]
+    SiteObservation:
+      type: object
+      required: [site, readiness]
+      properties:
+        site: { $ref: '#/components/schemas/Site' }
+        clusterId: { type: string }
+        readiness: { $ref: '#/components/schemas/Readiness' }
+        observedAt: { type: string, format: date-time }
+    Service:
+      type: object
+      required: [namespace, name, label, state, publication, activeGeneration, observedAt, revision, sites, plannedTargets]
+      properties:
+        namespace: { type: string }
+        name: { type: string }
+        label: { type: string, example: PostgreSQL }
+        state: { type: string, enum: [Idle, Queued, Running, Halted, Unknown] }
+        activeSite:
+          allOf:
+            - $ref: '#/components/schemas/Site'
+          description: Last confirmed serving site. Absent until a serving site is verified.
+        activeGeneration: { type: integer, minimum: 0 }
+        publication:
+          type: string
+          enum: [ExternalName, KubernetesService, External]
+        observedAt: { type: string, format: date-time }
+        revision:
+          type: string
+          description: The strong confirmation revision, including quotes, to send unchanged in If-Match.
+        operationId: { type: string, format: uuid }
+        requestedSite:
+          allOf:
+            - $ref: '#/components/schemas/Site'
+          description: Requested site for a queued, running, or halted operation.
+        sites:
+          type: array
+          items: { $ref: '#/components/schemas/SiteObservation' }
+        plannedTargets:
+          type: array
+          items: { $ref: '#/components/schemas/Capability' }
+    ServiceList:
+      type: object
+      required: [services, observedAt]
+      properties:
+        services:
+          type: array
+          items: { $ref: '#/components/schemas/Service' }
+        observedAt: { type: string, format: date-time }
+    OperationRequest:
+      type: object
+      additionalProperties: false
+      required: [requestId, mode, target]
+      properties:
+        requestId: { type: string, format: uuid }
+        mode: { type: string, enum: [Planned] }
+        target: { $ref: '#/components/schemas/Site' }
+    Action:
+      type: object
+      required: [label, phase, state]
+      properties:
+        label: { type: string }
+        phase: { $ref: '#/components/schemas/Phase' }
+        state: { type: string, enum: [Pending, Running, Succeeded, Failed, Skipped] }
+        summary:
+          type: string
+          description: Server-mapped public action result. Never raw logs or command output.
+        startedAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time }
+    Operation:
+      type: object
+      required: [id, mode, target, state, requestedAt, actions]
+      properties:
+        id: { type: string, format: uuid }
+        mode: { type: string, enum: [Planned, Legacy, Emergency] }
+        target: { $ref: '#/components/schemas/Site' }
+        state: { type: string, enum: [Queued, Running, Halted, Succeeded, Failed, ForceAdvanced] }
+        phase: { $ref: '#/components/schemas/Phase' }
+        requestedAt: { type: string, format: date-time }
+        startedAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time }
+        activeGenerationBefore: { type: integer, minimum: 0 }
+        activeGenerationAfter: { type: integer, minimum: 0 }
+        actions:
+          type: array
+          items: { $ref: '#/components/schemas/Action' }
+    OperationPage:
+      type: object
+      required: [operations]
+      properties:
+        operations:
+          type: array
+          items: { $ref: '#/components/schemas/Operation' }
+        nextCursor: { type: string }
+    Problem:
+      type: object
+      required: [title, status, code]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        code:
+          type: string
+          enum: [invalid-request, session-expired, forbidden, not-found, busy, target-unavailable, request-id-conflict, stale-revision, confirmation-required, coordinator-unavailable]
+        detail: { type: string }
