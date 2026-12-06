@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 
 import { auth } from './auth';
+import { setNowForTests } from './useNow';
 import { ACTIVE_POLL_MS, IDLE_POLL_MS, usePoller } from './usePoller';
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -16,6 +17,8 @@ function fakeDocument() {
 beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-06T12:00:00Z'));
+    // useNow's shared clock captured wall time at module load; align it with the frozen fake time.
+    setNowForTests(Date.now());
     vi.spyOn(Math, 'random').mockReturnValue(0);
     auth.status = 'loading';
     auth.reason = null;
