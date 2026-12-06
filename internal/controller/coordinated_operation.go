@@ -23,22 +23,51 @@ func (r *FailoverServiceReconciler) reconcileCoordinatedIdle(
 	if fs.Name != fs.Spec.ServiceName {
 		return ctrl.Result{}, fmt.Errorf("a coordinated FailoverService must have the same name as its Service")
 	}
+	if err := r.finishEmergencyEvent(ctx, fs); err != nil {
+		return ctrl.Result{}, err
+	}
 
 	// Bootstrap points to the already verified primary. Once initialized,
 	// the last completed operation is the authority for idle DNS repair.
 	active := fs.Status.LastKnownFailoverActive != nil && *fs.Status.LastKnownFailoverActive
+	request := fs.Spec.Operation
 	serviceReady := metav1.Condition{
 		Type: failoverv1alpha1.ConditionServiceReady, Status: metav1.ConditionTrue,
 		ObservedGeneration: fs.Generation, Reason: "Reconciled",
 		Message: "Service points to the last verified active site",
 	}
+	peerCaughtUp := false
 	switch {
 	case fs.Spec.ExternalPublication:
 		serviceReady.Status = metav1.ConditionUnknown
 		serviceReady.Reason = "ExternalPublication"
 		serviceReady.Message = "External routing is verified by operation actions, with no idle reconciliation"
 	case len(fs.Spec.Aliases) > 0:
-		if err := r.reconcileAliases(ctx, fs, active, false); err != nil {
+		if fs.Status.PeerAliasesPending || r.checkLocalAliasesOnly(fs, active) {
+			if err := r.reconcileAliasScope(ctx, fs, active, false, aliasLocal); err != nil {
+				return r.reportAliasFailure(ctx, fs, err)
+			}
+			if fs.Status.PeerAliasesPending {
+				if err := r.reconcileAliasScope(ctx, fs, active, true, aliasPeer); err != nil {
+					changed := meta.SetStatusCondition(&fs.Status.Conditions, metav1.Condition{
+						Type: failoverv1alpha1.ConditionServiceReady, Status: metav1.ConditionUnknown,
+						ObservedGeneration: fs.Generation, Reason: "PeerAliasesPending",
+						Message: "The target is published locally. The former site's aliases still need to be updated.",
+					})
+					if changed {
+						if err := r.Status().Update(ctx, fs); err != nil {
+							return ctrl.Result{}, err
+						}
+					}
+					return ctrl.Result{RequeueAfter: defaultBackoffMin}, nil
+				}
+				fs.Status.PeerAliasesPending = false
+				peerCaughtUp = true
+			} else {
+				serviceReady.Reason = "LocalAliasesVerified"
+				serviceReady.Message = "Local aliases point to the last verified active site"
+			}
+		} else if err := r.reconcileAliases(ctx, fs, active, false); err != nil {
 			return r.reportAliasFailure(ctx, fs, err)
 		}
 	default:
@@ -47,35 +76,21 @@ func (r *FailoverServiceReconciler) reconcileCoordinatedIdle(
 		}
 	}
 
-	changed := meta.SetStatusCondition(&fs.Status.Conditions, serviceReady)
+	changed := meta.SetStatusCondition(&fs.Status.Conditions, serviceReady) || peerCaughtUp
 	if fs.Status.OperationToken == "" || fs.Status.LastKnownFailoverActive == nil {
 		fs.Status.LastKnownFailoverActive = &active
 		fs.Status.OperationToken = string(uuid.NewUUID())
 		changed = true
 	}
 
-	request := fs.Spec.Operation
-	switch {
-	case request == nil:
+	if request == nil {
 		changed = meta.RemoveStatusCondition(&fs.Status.Conditions, operationAcceptedCondition) || changed
-	case fs.Status.LastCompletedOperation != nil && *request == *fs.Status.LastCompletedOperation:
-		changed = setOperationCondition(fs, true, "Completed", "The requested handoff completed") || changed
-	case request.Token != fs.Status.OperationToken:
-		changed = setOperationCondition(fs, false, "StaleToken", "Read status.operationToken and submit a new request while idle") || changed
-	case request.Mode != failoverv1alpha1.OperationModePlanned:
-		changed = setOperationCondition(fs, false, "ModeDisabled", "Emergency promotion requires independent fencing and recovery-point acceptance") || changed
-	case (request.Target == failoverv1alpha1.OperationTargetFailover) == active:
-		changed = setOperationCondition(fs, false, "AlreadyActive", "The requested site is already active") || changed
-	default:
-		direction := directionFailback
-		if request.Target == failoverv1alpha1.OperationTargetFailover {
-			direction = directionFailover
-		}
-		if err := validateOperationHooks(r.getTransitionHooks(fs, direction), fs.Spec.ExternalPublication); err != nil {
-			changed = setOperationCondition(fs, false, "InvalidProfile", err.Error()) || changed
-		} else {
+	} else {
+		ready, reason, message := r.checkOperationRequest(fs, active)
+		if ready {
 			return r.beginTransition(ctx, fs, triggerManual)
 		}
+		changed = setOperationCondition(fs, reason == "Completed", reason, message) || changed
 	}
 
 	if fs.Status.ObservedGeneration != fs.Generation {
@@ -88,6 +103,42 @@ func (r *FailoverServiceReconciler) reconcileCoordinatedIdle(
 		}
 	}
 	return ctrl.Result{RequeueAfter: antiEntropyInterval}, nil
+}
+
+func (r *FailoverServiceReconciler) checkOperationRequest(fs *failoverv1alpha1.FailoverService, active bool) (ready bool, reason, message string) {
+	request := fs.Spec.Operation
+	switch {
+	case fs.Status.LastCompletedOperation != nil && *request == *fs.Status.LastCompletedOperation:
+		return false, "Completed", "The requested handoff completed"
+	case request.Token != fs.Status.OperationToken:
+		return false, "StaleToken", "Read status.operationToken and submit a new request while idle"
+	case (request.Target == failoverv1alpha1.OperationTargetFailover) == active:
+		return false, "AlreadyActive", "The requested site is already active"
+	}
+	direction := operationDirection(request)
+	switch request.Mode {
+	case failoverv1alpha1.OperationModeEmergency:
+		if emergencyWorkflow(fs, direction) == nil {
+			return false, "ModeDisabled", "No emergency workflow is configured for the requested target"
+		}
+		if err := r.validateEmergencyProfile(fs, direction); err != nil {
+			return false, "InvalidProfile", err.Error()
+		}
+	case failoverv1alpha1.OperationModePlanned:
+		if err := validateOperationHooks(r.getTransitionHooks(fs, direction), fs.Spec.ExternalPublication); err != nil {
+			return false, "InvalidProfile", err.Error()
+		}
+	default:
+		return false, "ModeDisabled", "Unknown operation mode"
+	}
+	return true, "", ""
+}
+
+func operationDirection(request *failoverv1alpha1.OperationRequest) string {
+	if request.Target == failoverv1alpha1.OperationTargetFailover {
+		return directionFailover
+	}
+	return directionFailback
 }
 
 func setOperationCondition(fs *failoverv1alpha1.FailoverService, accepted bool, reason, message string) bool {
@@ -108,7 +159,7 @@ func observeInFlightRequest(fs *failoverv1alpha1.FailoverService) bool {
 	if fs.Spec.Operation != nil && *fs.Spec.Operation != *fs.Status.Transition.Operation {
 		return setOperationCondition(fs, false, "OperationInProgress", "The accepted handoff still owns the operation slot")
 	}
-	return setOperationCondition(fs, true, "Running", "The coordinator accepted the planned handoff")
+	return setOperationCondition(fs, true, "Running", "The coordinator accepted the handoff")
 }
 
 func validateOperationHooks(hooks *failoverv1alpha1.TransitionActions, externalPublication bool) error {
@@ -138,6 +189,7 @@ func validateOperationHooks(hooks *failoverv1alpha1.TransitionActions, externalP
 
 func operationProfileDigest(spec failoverv1alpha1.FailoverServiceSpec) (string, error) {
 	spec.Operation = nil
+	spec.EmergencyApproval = nil
 	data, err := json.Marshal(spec)
 	if err != nil {
 		return "", err

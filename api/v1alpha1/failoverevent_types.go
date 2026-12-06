@@ -69,6 +69,14 @@ type FailoverEventStatus struct {
 	// +optional
 	ConnectionKillResult *ConnectionKillStatus `json:"connectionKillResult,omitempty"`
 
+	// emergencyRecovery records the accepted point and data-loss exposure of an emergency operation.
+	// +optional
+	EmergencyRecovery *EmergencyRecoveryPoint `json:"emergencyRecovery,omitempty"`
+
+	// peerAliasesDeferred records that completion did not require the former site's API.
+	// +optional
+	PeerAliasesDeferred bool `json:"peerAliasesDeferred,omitempty"`
+
 	// activeGenerationBefore is the activeGeneration before the transition.
 	// +optional
 	ActiveGenerationBefore int64 `json:"activeGenerationBefore,omitempty"`

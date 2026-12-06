@@ -112,6 +112,1104 @@ spec:
                 x-kubernetes-validations:
                 - message: coordinatorClusterID is immutable
                   rule: self == oldSelf
+              emergency:
+                description: emergency configures workflows for requests that cannot
+                  drain the original site.
+                properties:
+                  fenceSource:
+                    description: fenceSource fences all possible source writers and
+                      proves the fence survives restart.
+                    properties:
+                      activeDeadlineSeconds:
+                        description: activeDeadlineSeconds is the Job timeout. Defaults
+                          to 300.
+                        format: int64
+                        minimum: 1
+                        type: integer
+                      args:
+                        description: args passes arguments to the container entrypoint
+                          or command.
+                        items:
+                          type: string
+                        type: array
+                      automountServiceAccountToken:
+                        description: automountServiceAccountToken overrides ServiceAccount
+                          token mounting for this Job.
+                        type: boolean
+                      command:
+                        description: command overrides the container entrypoint.
+                        items:
+                          type: string
+                        type: array
+                      env:
+                        description: env defines environment variables for the Job
+                          container.
+                        items:
+                          description: EnvVar supplies a literal value or a reference
+                            to a value in the Job namespace.
+                          properties:
+                            name:
+                              type: string
+                            value:
+                              type: string
+                            valueFrom:
+                              description: JobEnvValueRef selects one required existing
+                                Secret or ConfigMap key.
+                              properties:
+                                configMapKeyRef:
+                                  description: JobKeyRef identifies a key in an existing
+                                    object in the Job namespace.
+                                  properties:
+                                    key:
+                                      minLength: 1
+                                      type: string
+                                    name:
+                                      minLength: 1
+                                      type: string
+                                  required:
+                                  - key
+                                  - name
+                                  type: object
+                                secretKeyRef:
+                                  description: JobKeyRef identifies a key in an existing
+                                    object in the Job namespace.
+                                  properties:
+                                    key:
+                                      minLength: 1
+                                      type: string
+                                    name:
+                                      minLength: 1
+                                      type: string
+                                  required:
+                                  - key
+                                  - name
+                                  type: object
+                              type: object
+                              x-kubernetes-validations:
+                              - message: exactly one value source must be set
+                                rule: '(has(self.secretKeyRef) ? 1 : 0) + (has(self.configMapKeyRef)
+                                  ? 1 : 0) == 1'
+                          required:
+                          - name
+                          type: object
+                          x-kubernetes-validations:
+                          - message: a reference cannot be used with a non-empty literal
+                              value
+                            rule: '!has(self.valueFrom) || !has(self.value) || size(self.value)
+                              == 0'
+                        maxItems: 1024
+                        type: array
+                      fileMounts:
+                        description: fileMounts mounts Secrets, ConfigMaps, or existing
+                          persistent claims in the Job's namespace.
+                        items:
+                          description: JobFileMount selects a volume source in the
+                            Job namespace.
+                          properties:
+                            configMap:
+                              description: configMap selects an existing ConfigMap
+                                and optional keys.
+                              properties:
+                                items:
+                                  items:
+                                    description: JobFileKey maps an existing source
+                                      key to a relative file name.
+                                    properties:
+                                      key:
+                                        minLength: 1
+                                        type: string
+                                      path:
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - key
+                                    - path
+                                    type: object
+                                  type: array
+                                name:
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            mountPath:
+                              description: mountPath is the absolute directory where
+                                Kubernetes mounts the selected volume.
+                              pattern: ^/[^/]
+                              type: string
+                            persistentVolumeClaim:
+                              description: persistentVolumeClaim mounts an existing
+                                PVC in the Job namespace.
+                              properties:
+                                claimName:
+                                  minLength: 1
+                                  type: string
+                                readOnly:
+                                  description: readOnly mounts the volume without
+                                    write access. Defaults to writable.
+                                  type: boolean
+                              required:
+                              - claimName
+                              type: object
+                            secret:
+                              description: secret selects an existing Secret and optional
+                                keys.
+                              properties:
+                                items:
+                                  items:
+                                    description: JobFileKey maps an existing source
+                                      key to a relative file name.
+                                    properties:
+                                      key:
+                                        minLength: 1
+                                        type: string
+                                      path:
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - key
+                                    - path
+                                    type: object
+                                  type: array
+                                secretName:
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - secretName
+                              type: object
+                          required:
+                          - mountPath
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one file source must be set
+                            rule: '(has(self.secret) ? 1 : 0) + (has(self.configMap)
+                              ? 1 : 0) + (has(self.persistentVolumeClaim) ? 1 : 0)
+                              == 1'
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - mountPath
+                        x-kubernetes-list-type: map
+                      image:
+                        description: image is the container image to use.
+                        type: string
+                      maxRetries:
+                        description: maxRetries maps to Job backoffLimit. Defaults
+                          to 0 (no retry).
+                        format: int32
+                        maximum: 10
+                        minimum: 0
+                        type: integer
+                      podLabels:
+                        additionalProperties:
+                          type: string
+                        description: podLabels labels the Job pod for policies such
+                          as scoped mesh access.
+                        maxProperties: 16
+                        type: object
+                      runAsUser:
+                        description: |-
+                          runAsUser opts in to Restricted Pod Security settings and runs the Job as this UID.
+                          The image and command must support the chosen non-root UID.
+                        format: int64
+                        minimum: 1
+                        type: integer
+                      script:
+                        description: script wraps the provided script in /bin/sh -c.
+                        type: string
+                      serviceAccountName:
+                        description: serviceAccountName is the service account for
+                          the Job pod.
+                        type: string
+                      workingDir:
+                        description: workingDir is an absolute directory in the container.
+                        pattern: ^/
+                        type: string
+                    required:
+                    - image
+                    type: object
+                  promoteTarget:
+                    description: promoteTarget confirms the approved recovery point
+                      and source fence before promoting.
+                    properties:
+                      activeDeadlineSeconds:
+                        description: activeDeadlineSeconds is the Job timeout. Defaults
+                          to 300.
+                        format: int64
+                        minimum: 1
+                        type: integer
+                      args:
+                        description: args passes arguments to the container entrypoint
+                          or command.
+                        items:
+                          type: string
+                        type: array
+                      automountServiceAccountToken:
+                        description: automountServiceAccountToken overrides ServiceAccount
+                          token mounting for this Job.
+                        type: boolean
+                      command:
+                        description: command overrides the container entrypoint.
+                        items:
+                          type: string
+                        type: array
+                      env:
+                        description: env defines environment variables for the Job
+                          container.
+                        items:
+                          description: EnvVar supplies a literal value or a reference
+                            to a value in the Job namespace.
+                          properties:
+                            name:
+                              type: string
+                            value:
+                              type: string
+                            valueFrom:
+                              description: JobEnvValueRef selects one required existing
+                                Secret or ConfigMap key.
+                              properties:
+                                configMapKeyRef:
+                                  description: JobKeyRef identifies a key in an existing
+                                    object in the Job namespace.
+                                  properties:
+                                    key:
+                                      minLength: 1
+                                      type: string
+                                    name:
+                                      minLength: 1
+                                      type: string
+                                  required:
+                                  - key
+                                  - name
+                                  type: object
+                                secretKeyRef:
+                                  description: JobKeyRef identifies a key in an existing
+                                    object in the Job namespace.
+                                  properties:
+                                    key:
+                                      minLength: 1
+                                      type: string
+                                    name:
+                                      minLength: 1
+                                      type: string
+                                  required:
+                                  - key
+                                  - name
+                                  type: object
+                              type: object
+                              x-kubernetes-validations:
+                              - message: exactly one value source must be set
+                                rule: '(has(self.secretKeyRef) ? 1 : 0) + (has(self.configMapKeyRef)
+                                  ? 1 : 0) == 1'
+                          required:
+                          - name
+                          type: object
+                          x-kubernetes-validations:
+                          - message: a reference cannot be used with a non-empty literal
+                              value
+                            rule: '!has(self.valueFrom) || !has(self.value) || size(self.value)
+                              == 0'
+                        maxItems: 1024
+                        type: array
+                      fileMounts:
+                        description: fileMounts mounts Secrets, ConfigMaps, or existing
+                          persistent claims in the Job's namespace.
+                        items:
+                          description: JobFileMount selects a volume source in the
+                            Job namespace.
+                          properties:
+                            configMap:
+                              description: configMap selects an existing ConfigMap
+                                and optional keys.
+                              properties:
+                                items:
+                                  items:
+                                    description: JobFileKey maps an existing source
+                                      key to a relative file name.
+                                    properties:
+                                      key:
+                                        minLength: 1
+                                        type: string
+                                      path:
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - key
+                                    - path
+                                    type: object
+                                  type: array
+                                name:
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            mountPath:
+                              description: mountPath is the absolute directory where
+                                Kubernetes mounts the selected volume.
+                              pattern: ^/[^/]
+                              type: string
+                            persistentVolumeClaim:
+                              description: persistentVolumeClaim mounts an existing
+                                PVC in the Job namespace.
+                              properties:
+                                claimName:
+                                  minLength: 1
+                                  type: string
+                                readOnly:
+                                  description: readOnly mounts the volume without
+                                    write access. Defaults to writable.
+                                  type: boolean
+                              required:
+                              - claimName
+                              type: object
+                            secret:
+                              description: secret selects an existing Secret and optional
+                                keys.
+                              properties:
+                                items:
+                                  items:
+                                    description: JobFileKey maps an existing source
+                                      key to a relative file name.
+                                    properties:
+                                      key:
+                                        minLength: 1
+                                        type: string
+                                      path:
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - key
+                                    - path
+                                    type: object
+                                  type: array
+                                secretName:
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - secretName
+                              type: object
+                          required:
+                          - mountPath
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one file source must be set
+                            rule: '(has(self.secret) ? 1 : 0) + (has(self.configMap)
+                              ? 1 : 0) + (has(self.persistentVolumeClaim) ? 1 : 0)
+                              == 1'
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - mountPath
+                        x-kubernetes-list-type: map
+                      image:
+                        description: image is the container image to use.
+                        type: string
+                      maxRetries:
+                        description: maxRetries maps to Job backoffLimit. Defaults
+                          to 0 (no retry).
+                        format: int32
+                        maximum: 10
+                        minimum: 0
+                        type: integer
+                      podLabels:
+                        additionalProperties:
+                          type: string
+                        description: podLabels labels the Job pod for policies such
+                          as scoped mesh access.
+                        maxProperties: 16
+                        type: object
+                      runAsUser:
+                        description: |-
+                          runAsUser opts in to Restricted Pod Security settings and runs the Job as this UID.
+                          The image and command must support the chosen non-root UID.
+                        format: int64
+                        minimum: 1
+                        type: integer
+                      script:
+                        description: script wraps the provided script in /bin/sh -c.
+                        type: string
+                      serviceAccountName:
+                        description: serviceAccountName is the service account for
+                          the Job pod.
+                        type: string
+                      workingDir:
+                        description: workingDir is an absolute directory in the container.
+                        pattern: ^/
+                        type: string
+                    required:
+                    - image
+                    type: object
+                  recordRecoveryPoint:
+                    description: recordRecoveryPoint writes the durable position and
+                      possible data loss as JSON to /dev/termination-log.
+                    properties:
+                      activeDeadlineSeconds:
+                        description: activeDeadlineSeconds is the Job timeout. Defaults
+                          to 300.
+                        format: int64
+                        minimum: 1
+                        type: integer
+                      args:
+                        description: args passes arguments to the container entrypoint
+                          or command.
+                        items:
+                          type: string
+                        type: array
+                      automountServiceAccountToken:
+                        description: automountServiceAccountToken overrides ServiceAccount
+                          token mounting for this Job.
+                        type: boolean
+                      command:
+                        description: command overrides the container entrypoint.
+                        items:
+                          type: string
+                        type: array
+                      env:
+                        description: env defines environment variables for the Job
+                          container.
+                        items:
+                          description: EnvVar supplies a literal value or a reference
+                            to a value in the Job namespace.
+                          properties:
+                            name:
+                              type: string
+                            value:
+                              type: string
+                            valueFrom:
+                              description: JobEnvValueRef selects one required existing
+                                Secret or ConfigMap key.
+                              properties:
+                                configMapKeyRef:
+                                  description: JobKeyRef identifies a key in an existing
+                                    object in the Job namespace.
+                                  properties:
+                                    key:
+                                      minLength: 1
+                                      type: string
+                                    name:
+                                      minLength: 1
+                                      type: string
+                                  required:
+                                  - key
+                                  - name
+                                  type: object
+                                secretKeyRef:
+                                  description: JobKeyRef identifies a key in an existing
+                                    object in the Job namespace.
+                                  properties:
+                                    key:
+                                      minLength: 1
+                                      type: string
+                                    name:
+                                      minLength: 1
+                                      type: string
+                                  required:
+                                  - key
+                                  - name
+                                  type: object
+                              type: object
+                              x-kubernetes-validations:
+                              - message: exactly one value source must be set
+                                rule: '(has(self.secretKeyRef) ? 1 : 0) + (has(self.configMapKeyRef)
+                                  ? 1 : 0) == 1'
+                          required:
+                          - name
+                          type: object
+                          x-kubernetes-validations:
+                          - message: a reference cannot be used with a non-empty literal
+                              value
+                            rule: '!has(self.valueFrom) || !has(self.value) || size(self.value)
+                              == 0'
+                        maxItems: 1024
+                        type: array
+                      fileMounts:
+                        description: fileMounts mounts Secrets, ConfigMaps, or existing
+                          persistent claims in the Job's namespace.
+                        items:
+                          description: JobFileMount selects a volume source in the
+                            Job namespace.
+                          properties:
+                            configMap:
+                              description: configMap selects an existing ConfigMap
+                                and optional keys.
+                              properties:
+                                items:
+                                  items:
+                                    description: JobFileKey maps an existing source
+                                      key to a relative file name.
+                                    properties:
+                                      key:
+                                        minLength: 1
+                                        type: string
+                                      path:
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - key
+                                    - path
+                                    type: object
+                                  type: array
+                                name:
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            mountPath:
+                              description: mountPath is the absolute directory where
+                                Kubernetes mounts the selected volume.
+                              pattern: ^/[^/]
+                              type: string
+                            persistentVolumeClaim:
+                              description: persistentVolumeClaim mounts an existing
+                                PVC in the Job namespace.
+                              properties:
+                                claimName:
+                                  minLength: 1
+                                  type: string
+                                readOnly:
+                                  description: readOnly mounts the volume without
+                                    write access. Defaults to writable.
+                                  type: boolean
+                              required:
+                              - claimName
+                              type: object
+                            secret:
+                              description: secret selects an existing Secret and optional
+                                keys.
+                              properties:
+                                items:
+                                  items:
+                                    description: JobFileKey maps an existing source
+                                      key to a relative file name.
+                                    properties:
+                                      key:
+                                        minLength: 1
+                                        type: string
+                                      path:
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - key
+                                    - path
+                                    type: object
+                                  type: array
+                                secretName:
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - secretName
+                              type: object
+                          required:
+                          - mountPath
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one file source must be set
+                            rule: '(has(self.secret) ? 1 : 0) + (has(self.configMap)
+                              ? 1 : 0) + (has(self.persistentVolumeClaim) ? 1 : 0)
+                              == 1'
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - mountPath
+                        x-kubernetes-list-type: map
+                      image:
+                        description: image is the container image to use.
+                        type: string
+                      maxRetries:
+                        description: maxRetries maps to Job backoffLimit. Defaults
+                          to 0 (no retry).
+                        format: int32
+                        maximum: 10
+                        minimum: 0
+                        type: integer
+                      podLabels:
+                        additionalProperties:
+                          type: string
+                        description: podLabels labels the Job pod for policies such
+                          as scoped mesh access.
+                        maxProperties: 16
+                        type: object
+                      runAsUser:
+                        description: |-
+                          runAsUser opts in to Restricted Pod Security settings and runs the Job as this UID.
+                          The image and command must support the chosen non-root UID.
+                        format: int64
+                        minimum: 1
+                        type: integer
+                      script:
+                        description: script wraps the provided script in /bin/sh -c.
+                        type: string
+                      serviceAccountName:
+                        description: serviceAccountName is the service account for
+                          the Job pod.
+                        type: string
+                      workingDir:
+                        description: workingDir is an absolute directory in the container.
+                        pattern: ^/
+                        type: string
+                    required:
+                    - image
+                    type: object
+                  targets:
+                    description: targets lists the sites this workflow can recover.
+                      Jobs receive the requested site at runtime.
+                    items:
+                      enum:
+                      - Primary
+                      - Failover
+                      type: string
+                    maxItems: 2
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                  verifySourceFence:
+                    description: verifySourceFence confirms the independent fence
+                      is still enforced after approval.
+                    properties:
+                      activeDeadlineSeconds:
+                        description: activeDeadlineSeconds is the Job timeout. Defaults
+                          to 300.
+                        format: int64
+                        minimum: 1
+                        type: integer
+                      args:
+                        description: args passes arguments to the container entrypoint
+                          or command.
+                        items:
+                          type: string
+                        type: array
+                      automountServiceAccountToken:
+                        description: automountServiceAccountToken overrides ServiceAccount
+                          token mounting for this Job.
+                        type: boolean
+                      command:
+                        description: command overrides the container entrypoint.
+                        items:
+                          type: string
+                        type: array
+                      env:
+                        description: env defines environment variables for the Job
+                          container.
+                        items:
+                          description: EnvVar supplies a literal value or a reference
+                            to a value in the Job namespace.
+                          properties:
+                            name:
+                              type: string
+                            value:
+                              type: string
+                            valueFrom:
+                              description: JobEnvValueRef selects one required existing
+                                Secret or ConfigMap key.
+                              properties:
+                                configMapKeyRef:
+                                  description: JobKeyRef identifies a key in an existing
+                                    object in the Job namespace.
+                                  properties:
+                                    key:
+                                      minLength: 1
+                                      type: string
+                                    name:
+                                      minLength: 1
+                                      type: string
+                                  required:
+                                  - key
+                                  - name
+                                  type: object
+                                secretKeyRef:
+                                  description: JobKeyRef identifies a key in an existing
+                                    object in the Job namespace.
+                                  properties:
+                                    key:
+                                      minLength: 1
+                                      type: string
+                                    name:
+                                      minLength: 1
+                                      type: string
+                                  required:
+                                  - key
+                                  - name
+                                  type: object
+                              type: object
+                              x-kubernetes-validations:
+                              - message: exactly one value source must be set
+                                rule: '(has(self.secretKeyRef) ? 1 : 0) + (has(self.configMapKeyRef)
+                                  ? 1 : 0) == 1'
+                          required:
+                          - name
+                          type: object
+                          x-kubernetes-validations:
+                          - message: a reference cannot be used with a non-empty literal
+                              value
+                            rule: '!has(self.valueFrom) || !has(self.value) || size(self.value)
+                              == 0'
+                        maxItems: 1024
+                        type: array
+                      fileMounts:
+                        description: fileMounts mounts Secrets, ConfigMaps, or existing
+                          persistent claims in the Job's namespace.
+                        items:
+                          description: JobFileMount selects a volume source in the
+                            Job namespace.
+                          properties:
+                            configMap:
+                              description: configMap selects an existing ConfigMap
+                                and optional keys.
+                              properties:
+                                items:
+                                  items:
+                                    description: JobFileKey maps an existing source
+                                      key to a relative file name.
+                                    properties:
+                                      key:
+                                        minLength: 1
+                                        type: string
+                                      path:
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - key
+                                    - path
+                                    type: object
+                                  type: array
+                                name:
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            mountPath:
+                              description: mountPath is the absolute directory where
+                                Kubernetes mounts the selected volume.
+                              pattern: ^/[^/]
+                              type: string
+                            persistentVolumeClaim:
+                              description: persistentVolumeClaim mounts an existing
+                                PVC in the Job namespace.
+                              properties:
+                                claimName:
+                                  minLength: 1
+                                  type: string
+                                readOnly:
+                                  description: readOnly mounts the volume without
+                                    write access. Defaults to writable.
+                                  type: boolean
+                              required:
+                              - claimName
+                              type: object
+                            secret:
+                              description: secret selects an existing Secret and optional
+                                keys.
+                              properties:
+                                items:
+                                  items:
+                                    description: JobFileKey maps an existing source
+                                      key to a relative file name.
+                                    properties:
+                                      key:
+                                        minLength: 1
+                                        type: string
+                                      path:
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - key
+                                    - path
+                                    type: object
+                                  type: array
+                                secretName:
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - secretName
+                              type: object
+                          required:
+                          - mountPath
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one file source must be set
+                            rule: '(has(self.secret) ? 1 : 0) + (has(self.configMap)
+                              ? 1 : 0) + (has(self.persistentVolumeClaim) ? 1 : 0)
+                              == 1'
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - mountPath
+                        x-kubernetes-list-type: map
+                      image:
+                        description: image is the container image to use.
+                        type: string
+                      maxRetries:
+                        description: maxRetries maps to Job backoffLimit. Defaults
+                          to 0 (no retry).
+                        format: int32
+                        maximum: 10
+                        minimum: 0
+                        type: integer
+                      podLabels:
+                        additionalProperties:
+                          type: string
+                        description: podLabels labels the Job pod for policies such
+                          as scoped mesh access.
+                        maxProperties: 16
+                        type: object
+                      runAsUser:
+                        description: |-
+                          runAsUser opts in to Restricted Pod Security settings and runs the Job as this UID.
+                          The image and command must support the chosen non-root UID.
+                        format: int64
+                        minimum: 1
+                        type: integer
+                      script:
+                        description: script wraps the provided script in /bin/sh -c.
+                        type: string
+                      serviceAccountName:
+                        description: serviceAccountName is the service account for
+                          the Job pod.
+                        type: string
+                      workingDir:
+                        description: workingDir is an absolute directory in the container.
+                        pattern: ^/
+                        type: string
+                    required:
+                    - image
+                    type: object
+                  verifyTarget:
+                    description: verifyTarget confirms the promoted service can serve
+                      before KFM publishes its address.
+                    properties:
+                      activeDeadlineSeconds:
+                        description: activeDeadlineSeconds is the Job timeout. Defaults
+                          to 300.
+                        format: int64
+                        minimum: 1
+                        type: integer
+                      args:
+                        description: args passes arguments to the container entrypoint
+                          or command.
+                        items:
+                          type: string
+                        type: array
+                      automountServiceAccountToken:
+                        description: automountServiceAccountToken overrides ServiceAccount
+                          token mounting for this Job.
+                        type: boolean
+                      command:
+                        description: command overrides the container entrypoint.
+                        items:
+                          type: string
+                        type: array
+                      env:
+                        description: env defines environment variables for the Job
+                          container.
+                        items:
+                          description: EnvVar supplies a literal value or a reference
+                            to a value in the Job namespace.
+                          properties:
+                            name:
+                              type: string
+                            value:
+                              type: string
+                            valueFrom:
+                              description: JobEnvValueRef selects one required existing
+                                Secret or ConfigMap key.
+                              properties:
+                                configMapKeyRef:
+                                  description: JobKeyRef identifies a key in an existing
+                                    object in the Job namespace.
+                                  properties:
+                                    key:
+                                      minLength: 1
+                                      type: string
+                                    name:
+                                      minLength: 1
+                                      type: string
+                                  required:
+                                  - key
+                                  - name
+                                  type: object
+                                secretKeyRef:
+                                  description: JobKeyRef identifies a key in an existing
+                                    object in the Job namespace.
+                                  properties:
+                                    key:
+                                      minLength: 1
+                                      type: string
+                                    name:
+                                      minLength: 1
+                                      type: string
+                                  required:
+                                  - key
+                                  - name
+                                  type: object
+                              type: object
+                              x-kubernetes-validations:
+                              - message: exactly one value source must be set
+                                rule: '(has(self.secretKeyRef) ? 1 : 0) + (has(self.configMapKeyRef)
+                                  ? 1 : 0) == 1'
+                          required:
+                          - name
+                          type: object
+                          x-kubernetes-validations:
+                          - message: a reference cannot be used with a non-empty literal
+                              value
+                            rule: '!has(self.valueFrom) || !has(self.value) || size(self.value)
+                              == 0'
+                        maxItems: 1024
+                        type: array
+                      fileMounts:
+                        description: fileMounts mounts Secrets, ConfigMaps, or existing
+                          persistent claims in the Job's namespace.
+                        items:
+                          description: JobFileMount selects a volume source in the
+                            Job namespace.
+                          properties:
+                            configMap:
+                              description: configMap selects an existing ConfigMap
+                                and optional keys.
+                              properties:
+                                items:
+                                  items:
+                                    description: JobFileKey maps an existing source
+                                      key to a relative file name.
+                                    properties:
+                                      key:
+                                        minLength: 1
+                                        type: string
+                                      path:
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - key
+                                    - path
+                                    type: object
+                                  type: array
+                                name:
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            mountPath:
+                              description: mountPath is the absolute directory where
+                                Kubernetes mounts the selected volume.
+                              pattern: ^/[^/]
+                              type: string
+                            persistentVolumeClaim:
+                              description: persistentVolumeClaim mounts an existing
+                                PVC in the Job namespace.
+                              properties:
+                                claimName:
+                                  minLength: 1
+                                  type: string
+                                readOnly:
+                                  description: readOnly mounts the volume without
+                                    write access. Defaults to writable.
+                                  type: boolean
+                              required:
+                              - claimName
+                              type: object
+                            secret:
+                              description: secret selects an existing Secret and optional
+                                keys.
+                              properties:
+                                items:
+                                  items:
+                                    description: JobFileKey maps an existing source
+                                      key to a relative file name.
+                                    properties:
+                                      key:
+                                        minLength: 1
+                                        type: string
+                                      path:
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - key
+                                    - path
+                                    type: object
+                                  type: array
+                                secretName:
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - secretName
+                              type: object
+                          required:
+                          - mountPath
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one file source must be set
+                            rule: '(has(self.secret) ? 1 : 0) + (has(self.configMap)
+                              ? 1 : 0) + (has(self.persistentVolumeClaim) ? 1 : 0)
+                              == 1'
+                        maxItems: 16
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - mountPath
+                        x-kubernetes-list-type: map
+                      image:
+                        description: image is the container image to use.
+                        type: string
+                      maxRetries:
+                        description: maxRetries maps to Job backoffLimit. Defaults
+                          to 0 (no retry).
+                        format: int32
+                        maximum: 10
+                        minimum: 0
+                        type: integer
+                      podLabels:
+                        additionalProperties:
+                          type: string
+                        description: podLabels labels the Job pod for policies such
+                          as scoped mesh access.
+                        maxProperties: 16
+                        type: object
+                      runAsUser:
+                        description: |-
+                          runAsUser opts in to Restricted Pod Security settings and runs the Job as this UID.
+                          The image and command must support the chosen non-root UID.
+                        format: int64
+                        minimum: 1
+                        type: integer
+                      script:
+                        description: script wraps the provided script in /bin/sh -c.
+                        type: string
+                      serviceAccountName:
+                        description: serviceAccountName is the service account for
+                          the Job pod.
+                        type: string
+                      workingDir:
+                        description: workingDir is an absolute directory in the container.
+                        pattern: ^/
+                        type: string
+                    required:
+                    - image
+                    type: object
+                required:
+                - fenceSource
+                - promoteTarget
+                - recordRecoveryPoint
+                - targets
+                - verifySourceFence
+                - verifyTarget
+                type: object
+              emergencyApproval:
+                description: emergencyApproval accepts one specific pending emergency
+                  operation and recovery point.
+                properties:
+                  operationToken:
+                    pattern: ^[0-9a-f-]{36}$
+                    type: string
+                  recoveryPointID:
+                    pattern: ^[0-9a-f-]{36}$
+                    type: string
+                required:
+                - operationToken
+                - recoveryPointID
+                type: object
               externalPublication:
                 description: |-
                   externalPublication delegates publication to the final required pre-action Job.
@@ -257,6 +1355,7 @@ spec:
                                         literal value
                                       rule: '!has(self.valueFrom) || !has(self.value)
                                         || size(self.value) == 0'
+                                  maxItems: 1024
                                   type: array
                                 fileMounts:
                                   description: fileMounts mounts Secrets, ConfigMaps,
@@ -685,6 +1784,7 @@ spec:
                                         literal value
                                       rule: '!has(self.valueFrom) || !has(self.value)
                                         || size(self.value) == 0'
+                                  maxItems: 1024
                                   type: array
                                 fileMounts:
                                   description: fileMounts mounts Secrets, ConfigMaps,
@@ -1121,6 +2221,7 @@ spec:
                                         literal value
                                       rule: '!has(self.valueFrom) || !has(self.value)
                                         || size(self.value) == 0'
+                                  maxItems: 1024
                                   type: array
                                 fileMounts:
                                   description: fileMounts mounts Secrets, ConfigMaps,
@@ -1549,6 +2650,7 @@ spec:
                                         literal value
                                       rule: '!has(self.valueFrom) || !has(self.value)
                                         || size(self.value) == 0'
+                                  maxItems: 1024
                                   type: array
                                 fileMounts:
                                   description: fileMounts mounts Secrets, ConfigMaps,
@@ -1868,12 +2970,11 @@ spec:
                 - primaryModeAddress
                 type: object
               operation:
-                description: operation is the requested planned handoff. Submit it
-                  using the current status.operationToken.
+                description: operation is the requested handoff. Submit it using the
+                  current status.operationToken.
                 properties:
                   mode:
-                    description: mode selects the operation policy. Emergency is reserved
-                      until independent fencing is supported.
+                    description: mode selects the planned or emergency workflow.
                     enum:
                     - Planned
                     - Emergency
@@ -2062,6 +3163,7 @@ spec:
                                         literal value
                                       rule: '!has(self.valueFrom) || !has(self.value)
                                         || size(self.value) == 0'
+                                  maxItems: 1024
                                   type: array
                                 fileMounts:
                                   description: fileMounts mounts Secrets, ConfigMaps,
@@ -2490,6 +3592,7 @@ spec:
                                         literal value
                                       rule: '!has(self.valueFrom) || !has(self.value)
                                         || size(self.value) == 0'
+                                  maxItems: 1024
                                   type: array
                                 fileMounts:
                                   description: fileMounts mounts Secrets, ConfigMaps,
@@ -2926,6 +4029,7 @@ spec:
                                         literal value
                                       rule: '!has(self.valueFrom) || !has(self.value)
                                         || size(self.value) == 0'
+                                  maxItems: 1024
                                   type: array
                                 fileMounts:
                                   description: fileMounts mounts Secrets, ConfigMaps,
@@ -3354,6 +4458,7 @@ spec:
                                         literal value
                                       rule: '!has(self.valueFrom) || !has(self.value)
                                         || size(self.value) == 0'
+                                  maxItems: 1024
                                   type: array
                                 fileMounts:
                                   description: fileMounts mounts Secrets, ConfigMaps,
@@ -3691,6 +4796,8 @@ spec:
             x-kubernetes-validations:
             - message: operation requires a coordinator
               rule: '!has(self.operation) || has(self.coordinatorClusterID)'
+            - message: emergency workflows and approvals require a coordinator
+              rule: (!has(self.emergency) && !has(self.emergencyApproval)) || has(self.coordinatorClusterID)
             - message: use operation to change the active site of a coordinated service
               rule: '!has(self.coordinatorClusterID) || !has(self.failoverActive)
                 || !self.failoverActive'
@@ -3829,8 +4936,7 @@ spec:
                   request.
                 properties:
                   mode:
-                    description: mode selects the operation policy. Emergency is reserved
-                      until independent fencing is supported.
+                    description: mode selects the planned or emergency workflow.
                     enum:
                     - Planned
                     - Emergency
@@ -3868,6 +4974,10 @@ spec:
                 description: operationToken is issued at idle and consumed atomically
                   when an operation starts.
                 type: string
+              peerAliasesPending:
+                description: peerAliasesPending indicates peer alias publication was
+                  deferred during emergency promotion.
+                type: boolean
               remoteState:
                 description: remoteState holds the last known state from the remote
                   cluster.
@@ -3942,6 +5052,28 @@ spec:
                     description: currentActionIndex is the index of the current action
                       being executed.
                     type: integer
+                  emergencyRecovery:
+                    description: emergencyRecovery is recorded once before promotion
+                      and retained through completion.
+                    properties:
+                      approvedAt:
+                        format: date-time
+                        type: string
+                      id:
+                        type: string
+                      position:
+                        maxLength: 512
+                        minLength: 1
+                        type: string
+                      possibleDataLoss:
+                        maxLength: 1024
+                        minLength: 1
+                        type: string
+                    required:
+                    - id
+                    - position
+                    - possibleDataLoss
+                    type: object
                   eventName:
                     description: eventName links this transition to its FailoverEvent
                       resource.
@@ -3961,8 +5093,7 @@ spec:
                       until completion.
                     properties:
                       mode:
-                        description: mode selects the operation policy. Emergency
-                          is reserved until independent fencing is supported.
+                        description: mode selects the planned or emergency workflow.
                         enum:
                         - Planned
                         - Emergency

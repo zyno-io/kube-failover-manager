@@ -69,7 +69,7 @@ Exactly one of `http`, `job`, `scale`, or `waitReady` must be set.
 | `image` | `string` | Yes | — | Container image. |
 | `command` | `[]string` | No | — | Command array. If both `command` and `script` are set, `script` takes precedence. |
 | `script` | `string` | No | — | Shell script (wrapped in `/bin/sh -c`). Takes precedence over `command` if both are set. |
-| `env` | `[]EnvVar` | No | `[]` | Environment variables. Each entry has `name` and `value` fields (simplified type, not the full Kubernetes `EnvVar`). |
+| `env` | `[]EnvVar` | No | `[]` | Up to 1,024 environment variables. Set a literal `value` or use `valueFrom` to select a Secret or ConfigMap key. |
 | `serviceAccountName` | `string` | No | `""` | Service account for the Job's pod. |
 | `args` | `[]string` | No | — | Container command arguments. |
 | `runAsUser` | `integer` | No | image default | Positive UID. Applies Restricted Pod Security settings. |
@@ -276,8 +276,8 @@ remaining recovery checks. Keep action inputs immutable and side effects
 safe to retry. Coordinated hooks cannot ignore failures or wait for a peer
 controller. The coordinator rejects changes to the active profile and pauses
 until the accepted profile is restored. A failed action retains the run and
-its Job for investigation. There is no force-advance or automatic conversion
-to an emergency operation. Emergency requests are recognized and disabled.
+its Job for investigation. A failed planned operation does not convert into
+an emergency operation.
 The standard best-effort connection flush is skipped for these runs. Use a
 scoped pre-action or service-specific fence when client sockets must close.
 
@@ -287,6 +287,68 @@ hand-off checks. Treat write access to action profiles as privileged.
 
 The [Redis rehearsal](https://github.com/zyno-io/kube-failover-manager/tree/main/examples/redis-planned)
 shows one disposable pair with Sentinel discovery.
+
+### Emergency operations
+
+List the intended recovery site under `spec.emergency.targets`. The
+coordinator must run at that site. KFM can initialize its operation
+slot, accept the operation, and publish a local Kubernetes Service or
+delegated ExternalName aliases while the source Kubernetes API is down.
+A delegated alias group needs a local alias at the recovery site.
+The workflow has five mandatory Job definitions.
+
+| Field | Job contract |
+| --- | --- |
+| `fenceSource` | Stop every possible source writer and verify the fence survives restart. Use an independently reachable management path. |
+| `recordRecoveryPoint` | Read the target's durable recovery position and describe possible data loss. Write the result to `/dev/termination-log` as JSON. |
+| `verifySourceFence` | After approval, verify the independent fence is still enforced. |
+| `promoteTarget` | Recheck the source fence and exact approved position before promotion. Fail if the target can no longer promote from that point. |
+| `verifyTarget` | Prove the promoted target can serve before KFM switches the managed addresses. |
+
+For example, the recovery Job can write
+`{"position":"timeline 3 at 0/16B8C50","possibleDataLoss":"Writes after this WAL position may be lost."}`
+to its termination log before exiting successfully. Use a bounded,
+non-secret position and disclosure. KFM reads the successful action
+container's termination message from a Pod owned by the recovery Job.
+A Job cannot claim multiple successful Pod reports as evidence.
+
+Emergency Jobs receive `KFM_OPERATION_TOKEN`, `KFM_SOURCE_SITE`, and
+`KFM_TARGET_SITE`. After approval they also receive the exact position
+as `KFM_RECOVERY_POINT`. Keep Job inputs scoped to the provider or engine
+operations they need. The profile defines these operations and their
+verification. Run every Job at the recovery site with images, scripts,
+credentials, and other dependencies available there. Establish and verify
+the fence through an independent provider or management path that can
+prevent the former writer from restarting. A failed or unanswered probe
+does not prove fencing. Provision and test the adapters with the source API,
+network, and database unavailable before enabling a workflow. Provider
+changes and promotion must be safe to retry.
+
+1. Submit `spec.operation` with `mode: Emergency`, the target, and the
+   current idle token using a resource-version-checked update.
+2. Wait for `RecoveryApprovalRequired`. Read the exact position,
+   possible data loss, and ID from `status.transition.emergencyRecovery`.
+3. Accept that exposure using a resource-version-checked update with
+   `spec.emergencyApproval.operationToken` set to
+   `status.transition.operation.token` and
+   `spec.emergencyApproval.recoveryPointID` set to the recorded ID.
+4. Check the final event, the verification Jobs, and the published
+   service. An emergency takes the same one-operation slot as a planned
+   run. A missing or mismatched approval leaves the request waiting.
+   Failed Jobs halt the workflow and cannot be force-advanced.
+
+KFM saves the approved point and action results to the FailoverEvent before
+retiring the transition. If the controller restarts after committing the new
+active site, it finishes the event from the saved evidence.
+
+After target verification, KFM publishes local aliases and completes
+the emergency operation. If the profile includes peer aliases,
+`status.peerAliasesPending` stays set until KFM updates those
+aliases to the verified target. KFM holds new operations while that
+publication is pending and retains the profile if deletion is requested
+before peer publication finishes. Keep the old writer fenced until its role and
+the recovery path are independently verified, including after alias
+catch-up.
 
 ### Delegated aliases
 

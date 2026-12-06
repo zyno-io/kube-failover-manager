@@ -130,6 +130,7 @@ type JobAction struct {
 
 	// env defines environment variables for the Job container.
 	// +optional
+	// +kubebuilder:validation:MaxItems=1024
 	Env []EnvVar `json:"env,omitempty"`
 
 	// workingDir is an absolute directory in the container.
@@ -449,6 +450,10 @@ type TransitionStatus struct {
 	// +optional
 	OperationProfileDigest string `json:"operationProfileDigest,omitempty"`
 
+	// emergencyRecovery is recorded once before promotion and retained through completion.
+	// +optional
+	EmergencyRecovery *EmergencyRecoveryPoint `json:"emergencyRecovery,omitempty"`
+
 	// phase is the current phase of the transition.
 	// +optional
 	Phase FailoverPhase `json:"phase,omitempty"`
@@ -565,7 +570,7 @@ const (
 
 // OperationRequest asks the coordinator to execute one stateful handoff.
 type OperationRequest struct {
-	// mode selects the operation policy. Emergency is reserved until independent fencing is supported.
+	// mode selects the planned or emergency workflow.
 	// +kubebuilder:validation:Enum=Planned;Emergency
 	Mode string `json:"mode"`
 
@@ -580,8 +585,51 @@ type OperationRequest struct {
 
 const (
 	OperationModePlanned    = "Planned"
+	OperationModeEmergency  = "Emergency"
+	OperationTargetPrimary  = "Primary"
 	OperationTargetFailover = "Failover"
 )
+
+// EmergencyWorkflow defines mandatory, ordered operations for an emergency cutover.
+type EmergencyWorkflow struct {
+	// targets lists the sites this workflow can recover. Jobs receive the requested site at runtime.
+	// +listType=set
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=2
+	// +kubebuilder:validation:items:Enum=Primary;Failover
+	Targets []string `json:"targets"`
+	// fenceSource fences all possible source writers and proves the fence survives restart.
+	FenceSource JobAction `json:"fenceSource"`
+	// recordRecoveryPoint writes the durable position and possible data loss as JSON to /dev/termination-log.
+	RecordRecoveryPoint JobAction `json:"recordRecoveryPoint"`
+	// verifySourceFence confirms the independent fence is still enforced after approval.
+	VerifySourceFence JobAction `json:"verifySourceFence"`
+	// promoteTarget confirms the approved recovery point and source fence before promoting.
+	PromoteTarget JobAction `json:"promoteTarget"`
+	// verifyTarget confirms the promoted service can serve before KFM publishes its address.
+	VerifyTarget JobAction `json:"verifyTarget"`
+}
+
+// EmergencyApproval accepts the recorded recovery point and its stated data-loss exposure.
+type EmergencyApproval struct {
+	// +kubebuilder:validation:Pattern=`^[0-9a-f-]{36}$`
+	OperationToken string `json:"operationToken"`
+	// +kubebuilder:validation:Pattern=`^[0-9a-f-]{36}$`
+	RecoveryPointID string `json:"recoveryPointID"`
+}
+
+// EmergencyRecoveryPoint describes the immutable evidence presented for approval.
+type EmergencyRecoveryPoint struct {
+	ID string `json:"id"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
+	Position string `json:"position"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	PossibleDataLoss string `json:"possibleDataLoss"`
+	// +optional
+	ApprovedAt *metav1.Time `json:"approvedAt,omitempty"`
+}
 
 // ExternalNameAlias is a pre-existing Service delegated to one coordinated profile.
 type ExternalNameAlias struct {
@@ -604,6 +652,7 @@ const AliasPeer = "Peer"
 
 // FailoverServiceSpec defines the desired state of FailoverService.
 // +kubebuilder:validation:XValidation:rule="!has(self.operation) || has(self.coordinatorClusterID)",message="operation requires a coordinator"
+// +kubebuilder:validation:XValidation:rule="(!has(self.emergency) && !has(self.emergencyApproval)) || has(self.coordinatorClusterID)",message="emergency workflows and approvals require a coordinator"
 // +kubebuilder:validation:XValidation:rule="!has(self.coordinatorClusterID) || !has(self.failoverActive) || !self.failoverActive",message="use operation to change the active site of a coordinated service"
 // +kubebuilder:validation:XValidation:rule="has(self.coordinatorClusterID) == has(oldSelf.coordinatorClusterID)",message="the coordination mode is immutable"
 // +kubebuilder:validation:XValidation:rule="!has(self.coordinatorClusterID) || (self.primaryCluster.primaryModeAddress == oldSelf.primaryCluster.primaryModeAddress && self.primaryCluster.failoverModeAddress == oldSelf.primaryCluster.failoverModeAddress && self.failoverCluster.primaryModeAddress == oldSelf.failoverCluster.primaryModeAddress && self.failoverCluster.failoverModeAddress == oldSelf.failoverCluster.failoverModeAddress)",message="coordinated service addresses are immutable"
@@ -635,9 +684,17 @@ type FailoverServiceSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="coordinatorClusterID is immutable"
 	CoordinatorClusterID string `json:"coordinatorClusterID,omitempty"`
 
-	// operation is the requested planned handoff. Submit it using the current status.operationToken.
+	// operation is the requested handoff. Submit it using the current status.operationToken.
 	// +optional
 	Operation *OperationRequest `json:"operation,omitempty"`
+
+	// emergency configures workflows for requests that cannot drain the original site.
+	// +optional
+	Emergency *EmergencyWorkflow `json:"emergency,omitempty"`
+
+	// emergencyApproval accepts one specific pending emergency operation and recovery point.
+	// +optional
+	EmergencyApproval *EmergencyApproval `json:"emergencyApproval,omitempty"`
 
 	// serviceName identifies the profile and names its generated Service when applicable.
 	// +required
@@ -694,6 +751,10 @@ type FailoverServiceStatus struct {
 	// lastCompletedOperation records the last completed coordinated request.
 	// +optional
 	LastCompletedOperation *OperationRequest `json:"lastCompletedOperation,omitempty"`
+
+	// peerAliasesPending indicates peer alias publication was deferred during emergency promotion.
+	// +optional
+	PeerAliasesPending bool `json:"peerAliasesPending,omitempty"`
 
 	// observedGeneration is the most recent generation observed.
 	// +optional
@@ -758,6 +819,9 @@ const (
 
 	// ConditionActionFailed indicates an action has failed and the pipeline is halted.
 	ConditionActionFailed = "ActionFailed"
+
+	// ConditionRecoveryApprovalRequired identifies an emergency waiting for recovery-point approval.
+	ConditionRecoveryApprovalRequired = "RecoveryApprovalRequired"
 )
 
 // +kubebuilder:object:root=true

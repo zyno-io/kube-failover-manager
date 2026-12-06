@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -26,7 +27,27 @@ type aliasUpdate struct {
 	address string
 }
 
+type aliasScope string
+
+const (
+	aliasAll   aliasScope = ""
+	aliasLocal aliasScope = "Local"
+	aliasPeer  aliasScope = failover.AliasPeer
+)
+
+func hasAliasScope(aliases []failover.ExternalNameAlias, scope aliasScope) bool {
+	return slices.ContainsFunc(aliases, func(alias failover.ExternalNameAlias) bool {
+		return aliasScope(alias.Cluster) == scope
+	})
+}
+
 func (r *FailoverServiceReconciler) reconcileAliases(ctx context.Context, fs *failover.FailoverService, failoverActive, publish bool) error {
+	return r.reconcileAliasScope(ctx, fs, failoverActive, publish, aliasAll)
+}
+
+func (r *FailoverServiceReconciler) reconcileAliasScope(
+	ctx context.Context, fs *failover.FailoverService, failoverActive, publish bool, scope aliasScope,
+) error {
 	// Validate every alias before updating any. During a partial publication
 	// the datastore profile still has both client gates closed. In idle we
 	// only detect drift since repairing DNS could bypass those gates.
@@ -39,6 +60,13 @@ func (r *FailoverServiceReconciler) reconcileAliases(ctx context.Context, fs *fa
 			return fmt.Errorf("duplicate %s alias %s", alias.Cluster, alias.Name)
 		}
 		keys[key] = true
+		source, target := alias.PrimaryAddress, alias.FailoverAddress
+		if err := validateAliasAddresses(source, target); err != nil {
+			return fmt.Errorf("invalid destinations for alias %s: %w", alias.Name, err)
+		}
+		if scope != aliasAll && string(scope) != alias.Cluster {
+			continue
+		}
 		kube := r.Client
 		switch alias.Cluster {
 		case "Local":
@@ -56,10 +84,6 @@ func (r *FailoverServiceReconciler) reconcileAliases(ctx context.Context, fs *fa
 			kube = peer
 		default:
 			return fmt.Errorf("unknown alias cluster %q", alias.Cluster)
-		}
-		source, target := alias.PrimaryAddress, alias.FailoverAddress
-		if err := validateAliasAddresses(source, target); err != nil {
-			return fmt.Errorf("invalid destinations for alias %s: %w", alias.Name, err)
 		}
 		if !failoverActive {
 			source, target = target, source
