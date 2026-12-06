@@ -2979,6 +2979,16 @@ spec:
                     - Planned
                     - Emergency
                     type: string
+                  requestID:
+                    description: requestID is the console request ID used for idempotent
+                      readback.
+                    pattern: ^[0-9a-f-]{36}$
+                    type: string
+                  requestedAt:
+                    description: requestedAt is the RFC 3339 time the console recorded
+                      the request.
+                    format: date-time
+                    type: string
                   target:
                     description: target selects the site to make active.
                     enum:
@@ -4941,6 +4951,16 @@ spec:
                     - Planned
                     - Emergency
                     type: string
+                  requestID:
+                    description: requestID is the console request ID used for idempotent
+                      readback.
+                    pattern: ^[0-9a-f-]{36}$
+                    type: string
+                  requestedAt:
+                    description: requestedAt is the RFC 3339 time the console recorded
+                      the request.
+                    format: date-time
+                    type: string
                   target:
                     description: target selects the site to make active.
                     enum:
@@ -5097,6 +5117,16 @@ spec:
                         enum:
                         - Planned
                         - Emergency
+                        type: string
+                      requestID:
+                        description: requestID is the console request ID used for
+                          idempotent readback.
+                        pattern: ^[0-9a-f-]{36}$
+                        type: string
+                      requestedAt:
+                        description: requestedAt is the RFC 3339 time the console
+                          recorded the request.
+                        format: date-time
                         type: string
                       target:
                         description: target selects the site to make active.

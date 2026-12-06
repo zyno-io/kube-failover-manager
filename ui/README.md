@@ -1,8 +1,12 @@
 # KFM console UI
 
 A Vue 3, TypeScript, and Vite console for Kube Failover Manager. The deployment model serves the compiled SPA and the
-versioned `/api/v1` API from the same HTTPS origin. The browser uses a backend-issued HttpOnly `__Host-kfm-session` cookie.
-The KFM HTTP adapter is specified separately. Use demo mode to run the console locally.
+versioned `/api/v1` API from the same HTTPS origin. The live deployment sits behind Cloudflare Access. The tunnel forwards a signed Cloudflare Access assertion with each
+request, and the live adapter validates it server-side; the browser holds no token and the UI never reads the assertion.
+Sign-out calls `POST /api/v1/session/logout`, which answers `204` with `Location: /cdn-cgi/access/logout`. The console then
+navigates the top-level window to exactly that relative path so Cloudflare Access expires the application session. Any
+other or missing `Location` is rejected as a malformed response and no navigation happens.
+The supported way to run the console locally is demo mode (`npm run dev:demo`).
 
 The KFM OpenAPI contract generates the TypeScript client through `@zyno-io/openapi-client-codegen`.
 `typecheck`, `build`, and `test` regenerate the client first.

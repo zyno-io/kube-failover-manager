@@ -581,6 +581,16 @@ type OperationRequest struct {
 	// token is the exact current status.operationToken. It can be used only once.
 	// +kubebuilder:validation:Pattern=`^[0-9a-f-]{36}$`
 	Token string `json:"token"`
+
+	// requestID is the console request ID used for idempotent readback.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9a-f-]{36}$`
+	RequestID string `json:"requestID,omitempty"`
+
+	// requestedAt is the RFC 3339 time the console recorded the request.
+	// +optional
+	// +kubebuilder:validation:Format=date-time
+	RequestedAt string `json:"requestedAt,omitempty"`
 }
 
 const (

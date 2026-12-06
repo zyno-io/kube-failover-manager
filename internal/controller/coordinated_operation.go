@@ -115,23 +115,29 @@ func (r *FailoverServiceReconciler) checkOperationRequest(fs *failoverv1alpha1.F
 	case (request.Target == failoverv1alpha1.OperationTargetFailover) == active:
 		return false, "AlreadyActive", "The requested site is already active"
 	}
+	reason, message = r.ValidateOperationProfile(fs, request)
+	return reason == "", reason, message
+}
+
+// ValidateOperationProfile checks the controller's admissible action configuration for a target and mode.
+func (r *FailoverServiceReconciler) ValidateOperationProfile(fs *failoverv1alpha1.FailoverService, request *failoverv1alpha1.OperationRequest) (reason, message string) {
 	direction := operationDirection(request)
 	switch request.Mode {
 	case failoverv1alpha1.OperationModeEmergency:
 		if emergencyWorkflow(fs, direction) == nil {
-			return false, "ModeDisabled", "No emergency workflow is configured for the requested target"
+			return "ModeDisabled", "No emergency workflow is configured for the requested target"
 		}
 		if err := r.validateEmergencyProfile(fs, direction); err != nil {
-			return false, "InvalidProfile", err.Error()
+			return "InvalidProfile", err.Error()
 		}
 	case failoverv1alpha1.OperationModePlanned:
 		if err := validateOperationHooks(r.getTransitionHooks(fs, direction), fs.Spec.ExternalPublication); err != nil {
-			return false, "InvalidProfile", err.Error()
+			return "InvalidProfile", err.Error()
 		}
 	default:
-		return false, "ModeDisabled", "Unknown operation mode"
+		return "ModeDisabled", "Unknown operation mode"
 	}
-	return true, "", ""
+	return "", ""
 }
 
 func operationDirection(request *failoverv1alpha1.OperationRequest) string {

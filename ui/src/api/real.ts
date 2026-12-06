@@ -65,6 +65,8 @@ function checkService(s: unknown): Service {
     return s as unknown as Service;
 }
 
+const ACCESS_LOGOUT_PATH = '/cdn-cgi/access/logout';
+
 export const realTransport: ConsoleTransport = {
     demo: false,
 
@@ -82,7 +84,20 @@ export const realTransport: ConsoleTransport = {
     },
 
     async signOut() {
-        await call(() => DefaultApi.signOut({ throwOnError: true }));
+        // The live adapter answers 204 with Location set to the Cloudflare Access logout path. Only that exact
+        // relative path is followed, so a missing or different Location can never become an open redirect.
+        let location: string | null;
+        try {
+            const res = await DefaultApi.signOut({ throwOnError: true });
+            if (res.response.status !== 204) throw malformed('sign-out');
+            location = res.response.headers.get('Location');
+        } catch (err) {
+            throw toApiError(err);
+        }
+        if (location !== ACCESS_LOGOUT_PATH) throw malformed('sign-out');
+        // A top-level navigation, not a fetch, so Cloudflare Access can expire the application session.
+        window.location.assign(ACCESS_LOGOUT_PATH);
+        await new Promise<never>(() => undefined);
     },
 
     async listServices(o) {
