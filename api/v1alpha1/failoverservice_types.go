@@ -137,7 +137,7 @@ type JobAction struct {
 	// +kubebuilder:validation:Pattern="^/"
 	WorkingDir string `json:"workingDir,omitempty"`
 
-	// fileMounts projects existing Secrets and ConfigMaps into the Job's namespace.
+	// fileMounts mounts Secrets, ConfigMaps, or existing persistent claims in the Job's namespace.
 	// +optional
 	// +listType=map
 	// +listMapKey=mountPath
@@ -175,10 +175,10 @@ type JobAction struct {
 	MaxRetries *int32 `json:"maxRetries,omitempty"`
 }
 
-// JobFileMount is a read-only mount of a Secret or ConfigMap in the Job namespace.
-// +kubebuilder:validation:XValidation:rule="(has(self.secret) ? 1 : 0) + (has(self.configMap) ? 1 : 0) == 1",message="exactly one file source must be set"
+// JobFileMount selects a volume source in the Job namespace.
+// +kubebuilder:validation:XValidation:rule="(has(self.secret) ? 1 : 0) + (has(self.configMap) ? 1 : 0) + (has(self.persistentVolumeClaim) ? 1 : 0) == 1",message="exactly one file source must be set"
 type JobFileMount struct {
-	// mountPath is the directory where Kubernetes projects the selected keys.
+	// mountPath is the absolute directory where Kubernetes mounts the selected volume.
 	// +required
 	// +kubebuilder:validation:Pattern="^/[^/]"
 	MountPath string `json:"mountPath"`
@@ -190,6 +190,19 @@ type JobFileMount struct {
 	// configMap selects an existing ConfigMap and optional keys.
 	// +optional
 	ConfigMap *JobConfigMapFiles `json:"configMap,omitempty"`
+
+	// persistentVolumeClaim mounts an existing PVC in the Job namespace.
+	// +optional
+	PersistentVolumeClaim *JobPersistentVolumeClaim `json:"persistentVolumeClaim,omitempty"`
+}
+
+// JobPersistentVolumeClaim identifies storage managed independently of a Job.
+type JobPersistentVolumeClaim struct {
+	// +kubebuilder:validation:MinLength=1
+	ClaimName string `json:"claimName"`
+	// readOnly mounts the volume without write access. Defaults to writable.
+	// +optional
+	ReadOnly bool `json:"readOnly,omitempty"`
 }
 
 // JobSecretFiles describes the Secret files to project into the Job.

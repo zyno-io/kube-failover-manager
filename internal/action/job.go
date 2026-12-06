@@ -130,9 +130,11 @@ func (e *JobExecutor) buildJob(name, namespace string, spec *failoverv1alpha1.Jo
 
 	volumes := make([]corev1.Volume, 0, len(spec.FileMounts))
 	mounts := make([]corev1.VolumeMount, 0, len(spec.FileMounts))
+	writableClaim := false
 	for index, file := range spec.FileMounts {
 		name := fmt.Sprintf("inputs-%d", index)
 		volume := corev1.Volume{Name: name}
+		readOnly := true
 		if data := file.Secret; data != nil {
 			volume.Secret = &corev1.SecretVolumeSource{SecretName: data.SecretName, Items: fileKeys(data.Items)}
 		}
@@ -141,9 +143,16 @@ func (e *JobExecutor) buildJob(name, namespace string, spec *failoverv1alpha1.Jo
 				LocalObjectReference: corev1.LocalObjectReference{Name: data.Name}, Items: fileKeys(data.Items),
 			}
 		}
+		if claim := file.PersistentVolumeClaim; claim != nil {
+			volume.PersistentVolumeClaim = &corev1.PersistentVolumeClaimVolumeSource{
+				ClaimName: claim.ClaimName, ReadOnly: claim.ReadOnly,
+			}
+			readOnly = claim.ReadOnly
+			writableClaim = writableClaim || !readOnly
+		}
 		volumes = append(volumes, volume)
 		mounts = append(mounts, corev1.VolumeMount{
-			Name: name, MountPath: file.MountPath, ReadOnly: true,
+			Name: name, MountPath: file.MountPath, ReadOnly: readOnly,
 		})
 	}
 
@@ -193,6 +202,9 @@ func (e *JobExecutor) buildJob(name, namespace string, spec *failoverv1alpha1.Jo
 			RunAsNonRoot:   new(true),
 			RunAsUser:      spec.RunAsUser,
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+		}
+		if writableClaim {
+			pod.SecurityContext.FSGroup = spec.RunAsUser
 		}
 		pod.Containers[0].SecurityContext = &corev1.SecurityContext{
 			AllowPrivilegeEscalation: new(false),

@@ -259,11 +259,11 @@ spec:
                                         || size(self.value) == 0'
                                   type: array
                                 fileMounts:
-                                  description: fileMounts projects existing Secrets
-                                    and ConfigMaps into the Job's namespace.
+                                  description: fileMounts mounts Secrets, ConfigMaps,
+                                    or existing persistent claims in the Job's namespace.
                                   items:
-                                    description: JobFileMount is a read-only mount
-                                      of a Secret or ConfigMap in the Job namespace.
+                                    description: JobFileMount selects a volume source
+                                      in the Job namespace.
                                     properties:
                                       configMap:
                                         description: configMap selects an existing
@@ -292,10 +292,24 @@ spec:
                                         - name
                                         type: object
                                       mountPath:
-                                        description: mountPath is the directory where
-                                          Kubernetes projects the selected keys.
+                                        description: mountPath is the absolute directory
+                                          where Kubernetes mounts the selected volume.
                                         pattern: ^/[^/]
                                         type: string
+                                      persistentVolumeClaim:
+                                        description: persistentVolumeClaim mounts
+                                          an existing PVC in the Job namespace.
+                                        properties:
+                                          claimName:
+                                            minLength: 1
+                                            type: string
+                                          readOnly:
+                                            description: readOnly mounts the volume
+                                              without write access. Defaults to writable.
+                                            type: boolean
+                                        required:
+                                        - claimName
+                                        type: object
                                       secret:
                                         description: secret selects an existing Secret
                                           and optional keys.
@@ -328,6 +342,7 @@ spec:
                                     x-kubernetes-validations:
                                     - message: exactly one file source must be set
                                       rule: '(has(self.secret) ? 1 : 0) + (has(self.configMap)
+                                        ? 1 : 0) + (has(self.persistentVolumeClaim)
                                         ? 1 : 0) == 1'
                                   maxItems: 16
                                   type: array
@@ -672,11 +687,11 @@ spec:
                                         || size(self.value) == 0'
                                   type: array
                                 fileMounts:
-                                  description: fileMounts projects existing Secrets
-                                    and ConfigMaps into the Job's namespace.
+                                  description: fileMounts mounts Secrets, ConfigMaps,
+                                    or existing persistent claims in the Job's namespace.
                                   items:
-                                    description: JobFileMount is a read-only mount
-                                      of a Secret or ConfigMap in the Job namespace.
+                                    description: JobFileMount selects a volume source
+                                      in the Job namespace.
                                     properties:
                                       configMap:
                                         description: configMap selects an existing
@@ -705,10 +720,24 @@ spec:
                                         - name
                                         type: object
                                       mountPath:
-                                        description: mountPath is the directory where
-                                          Kubernetes projects the selected keys.
+                                        description: mountPath is the absolute directory
+                                          where Kubernetes mounts the selected volume.
                                         pattern: ^/[^/]
                                         type: string
+                                      persistentVolumeClaim:
+                                        description: persistentVolumeClaim mounts
+                                          an existing PVC in the Job namespace.
+                                        properties:
+                                          claimName:
+                                            minLength: 1
+                                            type: string
+                                          readOnly:
+                                            description: readOnly mounts the volume
+                                              without write access. Defaults to writable.
+                                            type: boolean
+                                        required:
+                                        - claimName
+                                        type: object
                                       secret:
                                         description: secret selects an existing Secret
                                           and optional keys.
@@ -741,6 +770,7 @@ spec:
                                     x-kubernetes-validations:
                                     - message: exactly one file source must be set
                                       rule: '(has(self.secret) ? 1 : 0) + (has(self.configMap)
+                                        ? 1 : 0) + (has(self.persistentVolumeClaim)
                                         ? 1 : 0) == 1'
                                   maxItems: 16
                                   type: array
@@ -1093,11 +1123,11 @@ spec:
                                         || size(self.value) == 0'
                                   type: array
                                 fileMounts:
-                                  description: fileMounts projects existing Secrets
-                                    and ConfigMaps into the Job's namespace.
+                                  description: fileMounts mounts Secrets, ConfigMaps,
+                                    or existing persistent claims in the Job's namespace.
                                   items:
-                                    description: JobFileMount is a read-only mount
-                                      of a Secret or ConfigMap in the Job namespace.
+                                    description: JobFileMount selects a volume source
+                                      in the Job namespace.
                                     properties:
                                       configMap:
                                         description: configMap selects an existing
@@ -1126,10 +1156,24 @@ spec:
                                         - name
                                         type: object
                                       mountPath:
-                                        description: mountPath is the directory where
-                                          Kubernetes projects the selected keys.
+                                        description: mountPath is the absolute directory
+                                          where Kubernetes mounts the selected volume.
                                         pattern: ^/[^/]
                                         type: string
+                                      persistentVolumeClaim:
+                                        description: persistentVolumeClaim mounts
+                                          an existing PVC in the Job namespace.
+                                        properties:
+                                          claimName:
+                                            minLength: 1
+                                            type: string
+                                          readOnly:
+                                            description: readOnly mounts the volume
+                                              without write access. Defaults to writable.
+                                            type: boolean
+                                        required:
+                                        - claimName
+                                        type: object
                                       secret:
                                         description: secret selects an existing Secret
                                           and optional keys.
@@ -1162,6 +1206,7 @@ spec:
                                     x-kubernetes-validations:
                                     - message: exactly one file source must be set
                                       rule: '(has(self.secret) ? 1 : 0) + (has(self.configMap)
+                                        ? 1 : 0) + (has(self.persistentVolumeClaim)
                                         ? 1 : 0) == 1'
                                   maxItems: 16
                                   type: array
@@ -1506,11 +1551,11 @@ spec:
                                         || size(self.value) == 0'
                                   type: array
                                 fileMounts:
-                                  description: fileMounts projects existing Secrets
-                                    and ConfigMaps into the Job's namespace.
+                                  description: fileMounts mounts Secrets, ConfigMaps,
+                                    or existing persistent claims in the Job's namespace.
                                   items:
-                                    description: JobFileMount is a read-only mount
-                                      of a Secret or ConfigMap in the Job namespace.
+                                    description: JobFileMount selects a volume source
+                                      in the Job namespace.
                                     properties:
                                       configMap:
                                         description: configMap selects an existing
@@ -1539,10 +1584,24 @@ spec:
                                         - name
                                         type: object
                                       mountPath:
-                                        description: mountPath is the directory where
-                                          Kubernetes projects the selected keys.
+                                        description: mountPath is the absolute directory
+                                          where Kubernetes mounts the selected volume.
                                         pattern: ^/[^/]
                                         type: string
+                                      persistentVolumeClaim:
+                                        description: persistentVolumeClaim mounts
+                                          an existing PVC in the Job namespace.
+                                        properties:
+                                          claimName:
+                                            minLength: 1
+                                            type: string
+                                          readOnly:
+                                            description: readOnly mounts the volume
+                                              without write access. Defaults to writable.
+                                            type: boolean
+                                        required:
+                                        - claimName
+                                        type: object
                                       secret:
                                         description: secret selects an existing Secret
                                           and optional keys.
@@ -1575,6 +1634,7 @@ spec:
                                     x-kubernetes-validations:
                                     - message: exactly one file source must be set
                                       rule: '(has(self.secret) ? 1 : 0) + (has(self.configMap)
+                                        ? 1 : 0) + (has(self.persistentVolumeClaim)
                                         ? 1 : 0) == 1'
                                   maxItems: 16
                                   type: array
@@ -2004,11 +2064,11 @@ spec:
                                         || size(self.value) == 0'
                                   type: array
                                 fileMounts:
-                                  description: fileMounts projects existing Secrets
-                                    and ConfigMaps into the Job's namespace.
+                                  description: fileMounts mounts Secrets, ConfigMaps,
+                                    or existing persistent claims in the Job's namespace.
                                   items:
-                                    description: JobFileMount is a read-only mount
-                                      of a Secret or ConfigMap in the Job namespace.
+                                    description: JobFileMount selects a volume source
+                                      in the Job namespace.
                                     properties:
                                       configMap:
                                         description: configMap selects an existing
@@ -2037,10 +2097,24 @@ spec:
                                         - name
                                         type: object
                                       mountPath:
-                                        description: mountPath is the directory where
-                                          Kubernetes projects the selected keys.
+                                        description: mountPath is the absolute directory
+                                          where Kubernetes mounts the selected volume.
                                         pattern: ^/[^/]
                                         type: string
+                                      persistentVolumeClaim:
+                                        description: persistentVolumeClaim mounts
+                                          an existing PVC in the Job namespace.
+                                        properties:
+                                          claimName:
+                                            minLength: 1
+                                            type: string
+                                          readOnly:
+                                            description: readOnly mounts the volume
+                                              without write access. Defaults to writable.
+                                            type: boolean
+                                        required:
+                                        - claimName
+                                        type: object
                                       secret:
                                         description: secret selects an existing Secret
                                           and optional keys.
@@ -2073,6 +2147,7 @@ spec:
                                     x-kubernetes-validations:
                                     - message: exactly one file source must be set
                                       rule: '(has(self.secret) ? 1 : 0) + (has(self.configMap)
+                                        ? 1 : 0) + (has(self.persistentVolumeClaim)
                                         ? 1 : 0) == 1'
                                   maxItems: 16
                                   type: array
@@ -2417,11 +2492,11 @@ spec:
                                         || size(self.value) == 0'
                                   type: array
                                 fileMounts:
-                                  description: fileMounts projects existing Secrets
-                                    and ConfigMaps into the Job's namespace.
+                                  description: fileMounts mounts Secrets, ConfigMaps,
+                                    or existing persistent claims in the Job's namespace.
                                   items:
-                                    description: JobFileMount is a read-only mount
-                                      of a Secret or ConfigMap in the Job namespace.
+                                    description: JobFileMount selects a volume source
+                                      in the Job namespace.
                                     properties:
                                       configMap:
                                         description: configMap selects an existing
@@ -2450,10 +2525,24 @@ spec:
                                         - name
                                         type: object
                                       mountPath:
-                                        description: mountPath is the directory where
-                                          Kubernetes projects the selected keys.
+                                        description: mountPath is the absolute directory
+                                          where Kubernetes mounts the selected volume.
                                         pattern: ^/[^/]
                                         type: string
+                                      persistentVolumeClaim:
+                                        description: persistentVolumeClaim mounts
+                                          an existing PVC in the Job namespace.
+                                        properties:
+                                          claimName:
+                                            minLength: 1
+                                            type: string
+                                          readOnly:
+                                            description: readOnly mounts the volume
+                                              without write access. Defaults to writable.
+                                            type: boolean
+                                        required:
+                                        - claimName
+                                        type: object
                                       secret:
                                         description: secret selects an existing Secret
                                           and optional keys.
@@ -2486,6 +2575,7 @@ spec:
                                     x-kubernetes-validations:
                                     - message: exactly one file source must be set
                                       rule: '(has(self.secret) ? 1 : 0) + (has(self.configMap)
+                                        ? 1 : 0) + (has(self.persistentVolumeClaim)
                                         ? 1 : 0) == 1'
                                   maxItems: 16
                                   type: array
@@ -2838,11 +2928,11 @@ spec:
                                         || size(self.value) == 0'
                                   type: array
                                 fileMounts:
-                                  description: fileMounts projects existing Secrets
-                                    and ConfigMaps into the Job's namespace.
+                                  description: fileMounts mounts Secrets, ConfigMaps,
+                                    or existing persistent claims in the Job's namespace.
                                   items:
-                                    description: JobFileMount is a read-only mount
-                                      of a Secret or ConfigMap in the Job namespace.
+                                    description: JobFileMount selects a volume source
+                                      in the Job namespace.
                                     properties:
                                       configMap:
                                         description: configMap selects an existing
@@ -2871,10 +2961,24 @@ spec:
                                         - name
                                         type: object
                                       mountPath:
-                                        description: mountPath is the directory where
-                                          Kubernetes projects the selected keys.
+                                        description: mountPath is the absolute directory
+                                          where Kubernetes mounts the selected volume.
                                         pattern: ^/[^/]
                                         type: string
+                                      persistentVolumeClaim:
+                                        description: persistentVolumeClaim mounts
+                                          an existing PVC in the Job namespace.
+                                        properties:
+                                          claimName:
+                                            minLength: 1
+                                            type: string
+                                          readOnly:
+                                            description: readOnly mounts the volume
+                                              without write access. Defaults to writable.
+                                            type: boolean
+                                        required:
+                                        - claimName
+                                        type: object
                                       secret:
                                         description: secret selects an existing Secret
                                           and optional keys.
@@ -2907,6 +3011,7 @@ spec:
                                     x-kubernetes-validations:
                                     - message: exactly one file source must be set
                                       rule: '(has(self.secret) ? 1 : 0) + (has(self.configMap)
+                                        ? 1 : 0) + (has(self.persistentVolumeClaim)
                                         ? 1 : 0) == 1'
                                   maxItems: 16
                                   type: array
@@ -3251,11 +3356,11 @@ spec:
                                         || size(self.value) == 0'
                                   type: array
                                 fileMounts:
-                                  description: fileMounts projects existing Secrets
-                                    and ConfigMaps into the Job's namespace.
+                                  description: fileMounts mounts Secrets, ConfigMaps,
+                                    or existing persistent claims in the Job's namespace.
                                   items:
-                                    description: JobFileMount is a read-only mount
-                                      of a Secret or ConfigMap in the Job namespace.
+                                    description: JobFileMount selects a volume source
+                                      in the Job namespace.
                                     properties:
                                       configMap:
                                         description: configMap selects an existing
@@ -3284,10 +3389,24 @@ spec:
                                         - name
                                         type: object
                                       mountPath:
-                                        description: mountPath is the directory where
-                                          Kubernetes projects the selected keys.
+                                        description: mountPath is the absolute directory
+                                          where Kubernetes mounts the selected volume.
                                         pattern: ^/[^/]
                                         type: string
+                                      persistentVolumeClaim:
+                                        description: persistentVolumeClaim mounts
+                                          an existing PVC in the Job namespace.
+                                        properties:
+                                          claimName:
+                                            minLength: 1
+                                            type: string
+                                          readOnly:
+                                            description: readOnly mounts the volume
+                                              without write access. Defaults to writable.
+                                            type: boolean
+                                        required:
+                                        - claimName
+                                        type: object
                                       secret:
                                         description: secret selects an existing Secret
                                           and optional keys.
@@ -3320,6 +3439,7 @@ spec:
                                     x-kubernetes-validations:
                                     - message: exactly one file source must be set
                                       rule: '(has(self.secret) ? 1 : 0) + (has(self.configMap)
+                                        ? 1 : 0) + (has(self.persistentVolumeClaim)
                                         ? 1 : 0) == 1'
                                   maxItems: 16
                                   type: array

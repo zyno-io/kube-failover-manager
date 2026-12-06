@@ -23,6 +23,42 @@ func jobScheme() *runtime.Scheme {
 	return s
 }
 
+func TestJobExecutor_MountPersistentClaims(t *testing.T) {
+	uid := int64(65532)
+	executor := &JobExecutor{}
+	action := &failoverv1alpha1.JobAction{
+		Image:     "alpine",
+		RunAsUser: &uid,
+		FileMounts: []failoverv1alpha1.JobFileMount{
+			{MountPath: "/snapshots", PersistentVolumeClaim: &failoverv1alpha1.JobPersistentVolumeClaim{ClaimName: "snapshot-store"}},
+			{MountPath: "/previous", PersistentVolumeClaim: &failoverv1alpha1.JobPersistentVolumeClaim{ClaimName: "older-snapshot", ReadOnly: true}},
+			{MountPath: "/runbook", ConfigMap: &failoverv1alpha1.JobConfigMapFiles{Name: "runbook"}},
+		},
+	}
+	job := executor.buildJob("claim-test", "recovery", action, "claim-test", nil)
+	pod := job.Spec.Template.Spec
+	if pod.SecurityContext.FSGroup == nil || *pod.SecurityContext.FSGroup != uid {
+		t.Fatalf("writable claim has no filesystem group: %+v", pod.SecurityContext)
+	}
+	for index, expected := range []struct {
+		name     string
+		path     string
+		readOnly bool
+	}{
+		{"snapshot-store", "/snapshots", false},
+		{"older-snapshot", "/previous", true},
+	} {
+		source, mount := pod.Volumes[index].PersistentVolumeClaim, pod.Containers[0].VolumeMounts[index]
+		if source == nil || source.ClaimName != expected.name || source.ReadOnly != expected.readOnly ||
+			mount.Name != pod.Volumes[index].Name || mount.MountPath != expected.path || mount.ReadOnly != expected.readOnly {
+			t.Fatalf("unexpected mount for %s: volume=%+v mount=%+v", expected.name, source, mount)
+		}
+	}
+	if !pod.Containers[0].VolumeMounts[2].ReadOnly {
+		t.Fatal("ConfigMap must remain read-only")
+	}
+}
+
 func TestJobExecutor_Create(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(jobScheme()).Build()
 	executor := &JobExecutor{Client: c}

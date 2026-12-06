@@ -74,7 +74,7 @@ Exactly one of `http`, `job`, `scale`, or `waitReady` must be set.
 | `args` | `[]string` | No | — | Container command arguments. |
 | `runAsUser` | `integer` | No | image default | Positive UID. Applies Restricted Pod Security settings. |
 | `workingDir` | `string` | No | image default | Absolute working directory. |
-| `fileMounts` | `[]JobFileMount` | No | — | Read-only file projections. Each entry has a unique absolute mount path and exactly one Kubernetes Secret or ConfigMap volume source. |
+| `fileMounts` | `[]JobFileMount` | No | — | Each unique absolute mount path selects one same-namespace Secret, ConfigMap, or existing PVC. Secret and ConfigMap mounts are read-only. A PVC specifies `claimName` and can set `readOnly: true`. For writable claims, `runAsUser` also supplies the Pod's filesystem group. |
 | `automountServiceAccountToken` | `bool` | No | account default | Override token injection for the Job pod. |
 | `activeDeadlineSeconds` | `int64` | No | `300` | Maximum runtime before the Job is terminated. |
 | `maxRetries` | `int32` | No | `0` | Number of retries on failure (0–10). Maps to Kubernetes `backoffLimit`. |
