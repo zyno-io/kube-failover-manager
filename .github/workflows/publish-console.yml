@@ -42,7 +42,7 @@ jobs:
           file: Dockerfile.console
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ghcr.io/${{ github.repository_owner }}/k8s-failover-manager-console:${{ github.sha }}
+          tags: ghcr.io/${{ github.repository_owner }}/k8s-failover-manager:console-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -50,6 +50,6 @@ jobs:
           sbom: true
       - name: Record image digest
         env:
-          IMAGE: ghcr.io/${{ github.repository_owner }}/k8s-failover-manager-console
+          IMAGE: ghcr.io/${{ github.repository_owner }}/k8s-failover-manager
           DIGEST: ${{ steps.build.outputs.digest }}
         run: printf '%s@%s\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
