@@ -33,22 +33,22 @@
                 </div>
                 <div>
                     <dt>Verified serving site</dt>
-                    <dd>
+                    <dd class="fact-pair">
                         <SiteTag v-if="snapshot.activeSite" :site="snapshot.activeSite" kind="verified" />
                         <span v-else class="tag warning"><AppIcon name="help" />Not verified</span>
-                        <span class="muted"> generation {{ snapshot.activeGeneration }}</span>
+                        <span class="muted">generation {{ snapshot.activeGeneration }}</span>
                     </dd>
                 </div>
                 <div>
                     <dt>Requested target</dt>
-                    <dd>
+                    <dd class="fact-pair">
                         <SiteTag v-if="state.target" :site="state.target" kind="requested" />
-                        <span class="muted"> {{ state.target ? directionLabel(state.target).toLowerCase() : '' }}<template v-if="targetCluster"> to cluster <code>{{ targetCluster }}</code></template></span>
+                        <span v-if="state.target" class="muted">{{ directionLabel(state.target).toLowerCase() }}<template v-if="targetCluster"> to cluster <code>{{ targetCluster }}</code></template></span>
                     </dd>
                 </div>
                 <div v-if="state.modeAuto" data-testid="mode-fact">
                     <dt>Mode</dt>
-                    <dd><StatusTag :badge="modeBadge('Planned')" /> <span class="muted">the only mode offered for this target</span></dd>
+                    <dd class="fact-pair"><StatusTag :badge="modeBadge('Planned')" /><span class="muted">the only mode offered for this target</span></dd>
                 </div>
             </dl>
 
@@ -104,8 +104,9 @@
             <dl class="confirm-facts">
                 <div>
                     <dt>Requested target</dt>
-                    <dd>
-                        <SiteTag :site="state.intent.target" kind="requested" /> <span class="muted">for {{ state.intent.namespace }}/{{ state.intent.name }}</span>
+                    <dd class="fact-pair">
+                        <SiteTag :site="state.intent.target" kind="requested" />
+                        <span class="muted">for {{ state.intent.namespace }}/{{ state.intent.name }}</span>
                     </dd>
                 </div>
                 <div>
