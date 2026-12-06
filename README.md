@@ -43,6 +43,14 @@ and live TCP connections alone and does not monitor external routing while idle.
 Give the Job credentials scoped to the records or zone it manages and ensure no
 other reconciler writes the same routing values.
 
+### Emergency cutover
+
+Configure `spec.emergency` on a coordinated profile to recover when the
+source cannot drain. KFM waits for independent source fencing and approval
+of the target's recorded recovery point. It then runs the target promotion
+and verification Jobs before publishing the managed address.
+See the [emergency operation reference](docs/reference/crd.md#emergency-operations).
+
 ### Scale to a minimum
 
 Set `scale.minReplicas` to bring a Deployment or StatefulSet up to a minimum

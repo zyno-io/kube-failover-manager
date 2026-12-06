@@ -68,8 +68,7 @@ spec:
                   transition.
                 properties:
                   mode:
-                    description: mode selects the operation policy. Emergency is reserved
-                      until independent fencing is supported.
+                    description: mode selects the planned or emergency workflow.
                     enum:
                     - Planned
                     - Emergency
@@ -147,10 +146,36 @@ spec:
                     format: date-time
                     type: string
                 type: object
+              emergencyRecovery:
+                description: emergencyRecovery records the accepted point and data-loss
+                  exposure of an emergency operation.
+                properties:
+                  approvedAt:
+                    format: date-time
+                    type: string
+                  id:
+                    type: string
+                  position:
+                    maxLength: 512
+                    minLength: 1
+                    type: string
+                  possibleDataLoss:
+                    maxLength: 1024
+                    minLength: 1
+                    type: string
+                required:
+                - id
+                - position
+                - possibleDataLoss
+                type: object
               outcome:
                 description: 'outcome is the result of the transition: Succeeded,
                   Failed, ForceAdvanced, or InProgress.'
                 type: string
+              peerAliasesDeferred:
+                description: peerAliasesDeferred records that completion did not require
+                  the former site's API.
+                type: boolean
               postActionResults:
                 description: postActionResults tracks the status of each post-action.
                 items:

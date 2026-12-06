@@ -19,6 +19,13 @@ import (
 const maxJobNameLen = 63
 const maxLabelValueLen = 63
 
+type jobOwnerVerificationKey struct{}
+
+// ContextWithJobOwnerVerification requires an existing Job to belong to the action's owner.
+func ContextWithJobOwnerVerification(ctx context.Context) context.Context {
+	return context.WithValue(ctx, jobOwnerVerificationKey{}, true)
+}
+
 const (
 	defaultActiveDeadlineSeconds int64 = 300
 	defaultBackoffLimit          int32 = 0
@@ -75,6 +82,14 @@ func (e *JobExecutor) Execute(ctx context.Context, action *failoverv1alpha1.Fail
 	}
 
 	// Job exists — check status
+	if required, _ := ctx.Value(jobOwnerVerificationKey{}).(bool); required {
+		owner := OwnerRefFromContext(ctx)
+		actual := metav1.GetControllerOf(existing)
+		if owner == nil || actual == nil || actual.UID != owner.UID || actual.Name != owner.Name ||
+			actual.Kind != owner.Kind || actual.APIVersion != owner.APIVersion || !existing.DeletionTimestamp.IsZero() {
+			return nil, fmt.Errorf("job %s is not controlled by the expected owner", name)
+		}
+	}
 	return e.checkJobStatus(existing, name), nil
 }
 

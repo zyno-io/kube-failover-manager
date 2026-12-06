@@ -289,8 +289,8 @@ func (r *FailoverServiceReconciler) beginTransition(ctx context.Context, fs *fai
 	if !fs.Spec.FailoverActive {
 		direction = directionFailback
 	}
-	if fs.Spec.CoordinatorClusterID != "" && fs.Spec.Operation.Target == failoverv1alpha1.OperationTargetFailover {
-		direction = directionFailover
+	if fs.Spec.CoordinatorClusterID != "" {
+		direction = operationDirection(fs.Spec.Operation)
 	}
 
 	// Increment transition counter for all trigger paths (manual and remote-sync).
@@ -303,6 +303,10 @@ func (r *FailoverServiceReconciler) beginTransition(ctx context.Context, fs *fai
 	oldAddress, newAddress := r.getTransitionAddresses(fs, direction)
 
 	hooks := r.getTransitionHooks(fs, direction)
+	emergency := fs.Spec.Operation != nil && fs.Spec.Operation.Mode == failoverv1alpha1.OperationModeEmergency
+	if emergency {
+		hooks = emergencyHooks(emergencyWorkflow(fs, direction))
+	}
 	now := metav1.Now()
 	transitionID := fmt.Sprintf("%d", now.UnixNano())
 
@@ -324,7 +328,14 @@ func (r *FailoverServiceReconciler) beginTransition(ctx context.Context, fs *fai
 		transition.OperationProfileDigest = digest
 		transition.TransitionID = transition.Operation.Token
 		fs.Status.OperationToken = ""
-		setOperationCondition(fs, true, "Running", "The coordinator accepted the planned handoff")
+		setOperationCondition(fs, true, "Running", "The coordinator accepted the handoff")
+		if emergency {
+			meta.SetStatusCondition(&fs.Status.Conditions, metav1.Condition{
+				Type: failoverv1alpha1.ConditionServiceReady, Status: metav1.ConditionFalse,
+				ObservedGeneration: fs.Generation, Reason: "EmergencyInProgress",
+				Message: "The emergency workflow is fencing the source and qualifying the target",
+			})
+		}
 	}
 
 	// Initialize pre-action results
@@ -403,6 +414,21 @@ func (r *FailoverServiceReconciler) executeActionPhase(ctx context.Context, fs *
 	}
 
 	idx := transition.CurrentActionIndex
+	emergency := transition.Operation != nil && transition.Operation.Mode == failoverv1alpha1.OperationModeEmergency
+	if isPrePhase && emergency {
+		if hooks == nil || idx < 0 || idx > len(actions) || len(actions) != len(results) || len(actions) <= emergencyApprovalIndex {
+			return ctrl.Result{}, fmt.Errorf("invalid emergency pre-action progress")
+		}
+		if idx == emergencyApprovalIndex {
+			approved, err := r.awaitEmergencyApproval(ctx, fs)
+			if err != nil || !approved {
+				return ctrl.Result{RequeueAfter: defaultBackoffMin}, err
+			}
+		}
+		if idx > emergencyApprovalIndex && (transition.EmergencyRecovery == nil || transition.EmergencyRecovery.ApprovedAt == nil) {
+			return ctrl.Result{}, fmt.Errorf("emergency promotion requires recovery-point approval")
+		}
+	}
 
 	// Guard: negative index (shouldn't happen, but protect against corrupt status)
 	if idx < 0 {
@@ -626,6 +652,10 @@ func (r *FailoverServiceReconciler) runAction(
 	if currentAction.TCPDisconnect != nil {
 		execResult, err = r.executeTCPDisconnect(actionCtx, fs, currentAction.TCPDisconnect, result, transition)
 	} else {
+		if transition.Operation != nil && transition.Operation.Mode == failoverv1alpha1.OperationModeEmergency {
+			currentAction = emergencyAction(currentAction, transition)
+			actionCtx = action.ContextWithJobOwnerVerification(actionCtx)
+		}
 		execResult, err = r.ActionExecutor.Execute(actionCtx, currentAction, fs.Namespace, namePrefix, transition.CurrentActionIndex)
 	}
 	if err != nil {
@@ -759,6 +789,19 @@ func (r *FailoverServiceReconciler) executeTCPDisconnect(
 // reconcileUpdatingResources updates the Service and advances to flushing.
 func (r *FailoverServiceReconciler) reconcileUpdatingResources(ctx context.Context, fs *failoverv1alpha1.FailoverService) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
+	transition := fs.Status.Transition
+	scope := aliasAll
+	if transition.Operation != nil && transition.Operation.Mode == failoverv1alpha1.OperationModeEmergency {
+		if transition.RequiredPreActionsDigest == "" || transition.EmergencyRecovery == nil || transition.EmergencyRecovery.ApprovedAt == nil {
+			return ctrl.Result{}, fmt.Errorf("emergency publication requires verified pre-actions and an approved recovery point")
+		}
+		if err := r.validateEmergencyProfile(fs, transition.TargetDirection); err != nil {
+			return ctrl.Result{}, err
+		}
+		if workflow := emergencyWorkflow(fs, transition.TargetDirection); workflow != nil && workflow.DeferPeerAliases {
+			scope = aliasLocal
+		}
+	}
 
 	if fs.Status.Transition.RequiredPreActionsDigest != "" {
 		hooks := r.getTransitionHooks(fs, fs.Status.Transition.TargetDirection)
@@ -781,7 +824,7 @@ func (r *FailoverServiceReconciler) reconcileUpdatingResources(ctx context.Conte
 		}
 		var publishErr error
 		if len(fs.Spec.Aliases) > 0 {
-			publishErr = r.reconcileAliases(ctx, fs, fs.Status.Transition.TargetDirection == directionFailover, true)
+			publishErr = r.reconcileAliasScope(ctx, fs, transition.TargetDirection == directionFailover, true, scope)
 		} else {
 			publishErr = r.ServiceManager.ReconcileWithAddress(ctx, fs, targetAddress)
 		}
@@ -802,6 +845,14 @@ func (r *FailoverServiceReconciler) reconcileUpdatingResources(ctx context.Conte
 			Reason:             "Reconciled",
 			Message:            "Service is correctly configured",
 		})
+		if scope == aliasLocal {
+			fs.Status.PeerAliasesPending = true
+			meta.SetStatusCondition(&fs.Status.Conditions, metav1.Condition{
+				Type: failoverv1alpha1.ConditionServiceReady, Status: metav1.ConditionUnknown,
+				ObservedGeneration: fs.Generation, Reason: "PeerAliasesPending",
+				Message: "The target is published locally. The former site's aliases still need to be updated.",
+			})
+		}
 	}
 
 	fs.Status.Transition.Phase = failoverv1alpha1.PhaseFlushingConnections
@@ -1045,6 +1096,7 @@ func (r *FailoverServiceReconciler) completeTransition(ctx context.Context, fs *
 
 	meta.RemoveStatusCondition(&fs.Status.Conditions, failoverv1alpha1.ConditionTransitionInProgress)
 	meta.RemoveStatusCondition(&fs.Status.Conditions, failoverv1alpha1.ConditionActionFailed)
+	meta.RemoveStatusCondition(&fs.Status.Conditions, failoverv1alpha1.ConditionRecoveryApprovalRequired)
 
 	// Remote sync
 	if r.Syncer != nil && fs.Spec.CoordinatorClusterID == "" {
@@ -1375,6 +1427,8 @@ func (r *FailoverServiceReconciler) updateFailoverEvent(ctx context.Context, fs 
 	event.Status.PreActionResults = fs.Status.Transition.PreActionResults
 	event.Status.PostActionResults = fs.Status.Transition.PostActionResults
 	event.Status.ConnectionKillResult = fs.Status.Transition.ConnectionKill
+	event.Status.EmergencyRecovery = fs.Status.Transition.EmergencyRecovery
+	event.Status.PeerAliasesDeferred = fs.Status.PeerAliasesPending
 
 	// Don't downgrade ForceAdvanced to Succeeded — ForceAdvanced indicates
 	// the transition required manual intervention even though it completed.
@@ -1408,6 +1462,10 @@ func (r *FailoverServiceReconciler) updateFailoverEvent(ctx context.Context, fs 
 
 // getTransitionHooks returns the transition actions for the current cluster role and direction.
 func (r *FailoverServiceReconciler) getTransitionHooks(fs *failoverv1alpha1.FailoverService, direction string) *failoverv1alpha1.TransitionActions {
+	if fs.Status.Transition != nil && fs.Status.Transition.Operation != nil &&
+		fs.Status.Transition.Operation.Mode == failoverv1alpha1.OperationModeEmergency {
+		return emergencyHooks(emergencyWorkflow(fs, direction))
+	}
 	var target *failoverv1alpha1.ClusterTarget
 	if r.ClusterRole == rolePrimary {
 		target = &fs.Spec.PrimaryCluster
