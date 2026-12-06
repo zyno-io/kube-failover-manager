@@ -21,9 +21,11 @@ import (
 type emergencyAliasPeer struct {
 	client.Client
 	unavailable bool
+	calls       int
 }
 
 func (p *emergencyAliasPeer) GetClient(context.Context) (client.Client, error) {
+	p.calls++
 	if p.unavailable {
 		return nil, errors.New("source Kubernetes API is unreachable")
 	}
@@ -31,6 +33,25 @@ func (p *emergencyAliasPeer) GetClient(context.Context) (client.Client, error) {
 }
 
 var _ = Describe("Emergency operations", func() {
+	It("requires source-independent publication at the target site", func() {
+		job := failover.JobAction{Image: "emergency:1"}
+		fs := &failover.FailoverService{Spec: failover.FailoverServiceSpec{
+			Emergency: &failover.EmergencyWorkflow{
+				Targets:     []string{failover.OperationTargetFailover},
+				FenceSource: job, RecordRecoveryPoint: job, VerifySourceFence: job, PromoteTarget: job, VerifyTarget: job,
+			},
+		}}
+		r := &FailoverServiceReconciler{ClusterRole: rolePrimary}
+		Expect(r.validateEmergencyProfile(fs, directionFailover)).To(MatchError(ContainSubstring("coordinator to be at the target site")))
+
+		r.ClusterRole = roleFailover
+		Expect(r.validateEmergencyProfile(fs, directionFailover)).To(Succeed())
+		fs.Spec.Aliases = []failover.ExternalNameAlias{{Cluster: failover.AliasPeer}}
+		Expect(r.validateEmergencyProfile(fs, directionFailover)).To(MatchError(ContainSubstring("local aliases at the target site")))
+		fs.Spec.Aliases = append(fs.Spec.Aliases, failover.ExternalNameAlias{Cluster: string(aliasLocal)})
+		Expect(r.validateEmergencyProfile(fs, directionFailover)).To(Succeed())
+	})
+
 	It("requires exact recovery-point approval and a fresh fence check before publishing locally with the peer API down", func() {
 		ctx := context.Background()
 		const name = "emergency-postgres"
@@ -42,7 +63,10 @@ var _ = Describe("Emergency operations", func() {
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: key.Namespace, Annotations: map[string]string{aliasOwnerAnnotation: name}},
 			Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName, ExternalName: primary},
 		}
-		peer := &emergencyAliasPeer{Client: fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(alias.DeepCopy()).Build()}
+		peer := &emergencyAliasPeer{
+			Client:      fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(alias.DeepCopy()).Build(),
+			unavailable: true,
+		}
 		Expect(k8sClient.Create(ctx, alias)).To(Succeed())
 
 		target := failover.ClusterTarget{PrimaryModeAddress: primary, FailoverModeAddress: standby}
@@ -66,7 +90,6 @@ var _ = Describe("Emergency operations", func() {
 					VerifySourceFence:   jobTemplate("check-fence:1"),
 					PromoteTarget:       jobTemplate("promote:1"),
 					VerifyTarget:        jobTemplate("verify:1"),
-					DeferPeerAliases:    true,
 				},
 			},
 		}
@@ -128,7 +151,7 @@ var _ = Describe("Emergency operations", func() {
 		reconcile()
 		token := fs.Status.OperationToken
 		Expect(token).NotTo(BeEmpty())
-		peer.unavailable = true
+		Expect(peer.calls).To(BeZero())
 		fs.Spec.Operation = &failover.OperationRequest{Mode: failover.OperationModeEmergency, Target: failover.OperationTargetFailover, Token: token}
 		fs.Spec.EmergencyApproval = &failover.EmergencyApproval{OperationToken: token, RecoveryPointID: "00000000-0000-4000-8000-000000000000"}
 		Expect(k8sClient.Update(ctx, fs)).To(Succeed())
@@ -215,6 +238,7 @@ var _ = Describe("Emergency operations", func() {
 		Expect(fs.Status.PeerAliasesPending).To(BeTrue())
 		Expect(address(k8sClient)).To(Equal(standby))
 		Expect(address(peer.Client)).To(Equal(primary))
+		Expect(peer.calls).To(BeZero())
 
 		Expect(k8sClient.Get(ctx, eventKey, event)).To(Succeed())
 		Expect(event.Status.Outcome).To(Equal(failover.EventOutcomeInProgress))

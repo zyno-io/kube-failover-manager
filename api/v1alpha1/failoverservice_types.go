@@ -608,10 +608,6 @@ type EmergencyWorkflow struct {
 	PromoteTarget JobAction `json:"promoteTarget"`
 	// verifyTarget confirms the promoted service can serve before KFM publishes its address.
 	VerifyTarget JobAction `json:"verifyTarget"`
-	// deferPeerAliases publishes local aliases first when the coordinator is at the target.
-	// KFM reconciles peer aliases when their API returns. Keep the source fenced throughout.
-	// +optional
-	DeferPeerAliases bool `json:"deferPeerAliases,omitempty"`
 }
 
 // EmergencyApproval accepts the recorded recovery point and its stated data-loss exposure.

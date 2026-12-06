@@ -116,11 +116,6 @@ spec:
                 description: emergency configures workflows for requests that cannot
                   drain the original site.
                 properties:
-                  deferPeerAliases:
-                    description: |-
-                      deferPeerAliases publishes local aliases first when the coordinator is at the target.
-                      KFM reconciles peer aliases when their API returns. Keep the source fenced throughout.
-                    type: boolean
                   fenceSource:
                     description: fenceSource fences all possible source writers and
                       proves the fence survives restart.

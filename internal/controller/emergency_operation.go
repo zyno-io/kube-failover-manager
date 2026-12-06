@@ -54,15 +54,17 @@ func emergencyHooks(workflow *failover.EmergencyWorkflow) *failover.TransitionAc
 	}}
 }
 
-func (r *FailoverServiceReconciler) requestDefersPeerAliases(fs *failover.FailoverService, active bool) bool {
-	request := fs.Spec.Operation
-	if request == nil || request.Mode != failover.OperationModeEmergency ||
-		request.Token != fs.Status.OperationToken || (request.Target == failover.OperationTargetFailover) == active {
-		return false
+func (r *FailoverServiceReconciler) checkLocalAliasesOnly(fs *failover.FailoverService, active bool) bool {
+	direction := directionFailover
+	if active {
+		direction = directionFailback
 	}
-	direction := operationDirection(request)
-	workflow := emergencyWorkflow(fs, direction)
-	return workflow != nil && workflow.DeferPeerAliases && r.validateEmergencyProfile(fs, direction) == nil
+	// A valid planned request still requires the normal cross-site alias check.
+	// An idle recovery coordinator can issue the emergency token using local state alone.
+	request := fs.Spec.Operation
+	planned := request != nil && request.Mode == failover.OperationModePlanned &&
+		request.Token == fs.Status.OperationToken && operationDirection(request) == direction
+	return !planned && r.validateEmergencyProfile(fs, direction) == nil
 }
 
 func (r *FailoverServiceReconciler) validateEmergencyProfile(fs *failover.FailoverService, direction string) error {
@@ -72,6 +74,12 @@ func (r *FailoverServiceReconciler) validateEmergencyProfile(fs *failover.Failov
 	workflow := emergencyWorkflow(fs, direction)
 	if workflow == nil {
 		return fmt.Errorf("no emergency workflow is configured for this direction")
+	}
+	if (r.ClusterRole == roleFailover) != (direction == directionFailover) {
+		return fmt.Errorf("emergency recovery requires the coordinator to be at the target site")
+	}
+	if len(fs.Spec.Aliases) > 0 && !hasAliasScope(fs.Spec.Aliases, aliasLocal) {
+		return fmt.Errorf("emergency recovery requires local aliases at the target site")
 	}
 	for _, step := range emergencyHooks(workflow).PreActions {
 		if step.Job.Image == "" {
@@ -83,24 +91,6 @@ func (r *FailoverServiceReconciler) validateEmergencyProfile(fs *failover.Failov
 				return fmt.Errorf("emergency action %s cannot set reserved environment variable %s", step.Name, env.Name)
 			}
 		}
-	}
-	if !workflow.DeferPeerAliases {
-		return nil
-	}
-	if (r.ClusterRole == roleFailover) != (direction == directionFailover) {
-		return fmt.Errorf("deferring peer aliases requires the coordinator to be at the target site")
-	}
-	local, peer := false, false
-	for _, alias := range fs.Spec.Aliases {
-		switch alias.Cluster {
-		case "Local":
-			local = true
-		case failover.AliasPeer:
-			peer = true
-		}
-	}
-	if !local || !peer {
-		return fmt.Errorf("deferring peer aliases requires both local and peer aliases")
 	}
 	return nil
 }

@@ -45,10 +45,10 @@ other reconciler writes the same routing values.
 
 ### Emergency cutover
 
-Configure `spec.emergency` on a coordinated profile to recover when the
-source cannot drain. KFM waits for independent source fencing and approval
-of the target's recorded recovery point. It then runs the target promotion
-and verification Jobs before publishing the managed address.
+Configure `spec.emergency` on a profile whose coordinator runs at the recovery
+site. KFM can accept, promote, and publish locally while the source API
+is down. It requires an independent source fence and approval of the
+target's recorded recovery point before promotion.
 See the [emergency operation reference](docs/reference/crd.md#emergency-operations).
 
 ### Scale to a minimum

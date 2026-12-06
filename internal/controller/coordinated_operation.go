@@ -43,7 +43,7 @@ func (r *FailoverServiceReconciler) reconcileCoordinatedIdle(
 		serviceReady.Reason = "ExternalPublication"
 		serviceReady.Message = "External routing is verified by operation actions, with no idle reconciliation"
 	case len(fs.Spec.Aliases) > 0:
-		if fs.Status.PeerAliasesPending || r.requestDefersPeerAliases(fs, active) {
+		if fs.Status.PeerAliasesPending || r.checkLocalAliasesOnly(fs, active) {
 			if err := r.reconcileAliasScope(ctx, fs, active, false, aliasLocal); err != nil {
 				return r.reportAliasFailure(ctx, fs, err)
 			}
@@ -64,9 +64,8 @@ func (r *FailoverServiceReconciler) reconcileCoordinatedIdle(
 				fs.Status.PeerAliasesPending = false
 				peerCaughtUp = true
 			} else {
-				serviceReady.Status = metav1.ConditionUnknown
-				serviceReady.Reason = "PeerAliasesNotChecked"
-				serviceReady.Message = "The emergency request can proceed without checking the former site's aliases"
+				serviceReady.Reason = "LocalAliasesVerified"
+				serviceReady.Message = "Local aliases point to the last verified active site"
 			}
 		} else if err := r.reconcileAliases(ctx, fs, active, false); err != nil {
 			return r.reportAliasFailure(ctx, fs, err)

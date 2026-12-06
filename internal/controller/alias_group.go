@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -33,6 +34,12 @@ const (
 	aliasLocal aliasScope = "Local"
 	aliasPeer  aliasScope = failover.AliasPeer
 )
+
+func hasAliasScope(aliases []failover.ExternalNameAlias, scope aliasScope) bool {
+	return slices.ContainsFunc(aliases, func(alias failover.ExternalNameAlias) bool {
+		return aliasScope(alias.Cluster) == scope
+	})
+}
 
 func (r *FailoverServiceReconciler) reconcileAliases(ctx context.Context, fs *failover.FailoverService, failoverActive, publish bool) error {
 	return r.reconcileAliasScope(ctx, fs, failoverActive, publish, aliasAll)

@@ -813,9 +813,7 @@ func (r *FailoverServiceReconciler) reconcileUpdatingResources(ctx context.Conte
 		if err := r.validateEmergencyProfile(fs, transition.TargetDirection); err != nil {
 			return ctrl.Result{}, err
 		}
-		if workflow := emergencyWorkflow(fs, transition.TargetDirection); workflow != nil && workflow.DeferPeerAliases {
-			scope = aliasLocal
-		}
+		scope = aliasLocal
 	}
 
 	if fs.Status.Transition.RequiredPreActionsDigest != "" {
@@ -860,7 +858,7 @@ func (r *FailoverServiceReconciler) reconcileUpdatingResources(ctx context.Conte
 			Reason:             "Reconciled",
 			Message:            "Service is correctly configured",
 		})
-		if scope == aliasLocal {
+		if scope == aliasLocal && hasAliasScope(fs.Spec.Aliases, aliasPeer) {
 			fs.Status.PeerAliasesPending = true
 			meta.SetStatusCondition(&fs.Status.Conditions, metav1.Condition{
 				Type: failoverv1alpha1.ConditionServiceReady, Status: metav1.ConditionUnknown,

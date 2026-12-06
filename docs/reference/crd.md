@@ -290,10 +290,12 @@ shows one disposable pair with Sentinel discovery.
 
 ### Emergency operations
 
-Configure `spec.emergency.targets` with `Failover`, `Primary`, or both.
-The workflow uses
-coordinated Kubernetes Service or delegated ExternalName publication.
-It has five mandatory Job definitions.
+List the intended recovery site under `spec.emergency.targets`. The
+coordinator must run at that site. KFM can initialize its operation
+slot, accept the operation, and publish a local Kubernetes Service or
+delegated ExternalName aliases while the source Kubernetes API is down.
+A delegated alias group needs a local alias at the recovery site.
+The workflow has five mandatory Job definitions.
 
 | Field | Job contract |
 | --- | --- |
@@ -314,8 +316,13 @@ Emergency Jobs receive `KFM_OPERATION_TOKEN`, `KFM_SOURCE_SITE`, and
 `KFM_TARGET_SITE`. After approval they also receive the exact position
 as `KFM_RECOVERY_POINT`. Keep Job inputs scoped to the provider or engine
 operations they need. The profile defines these operations and their
-verification. Provision and test the adapters before enabling a workflow.
-Provider changes and promotion must be safe to retry.
+verification. Run every Job at the recovery site with images, scripts,
+credentials, and other dependencies available there. Establish and verify
+the fence through an independent provider or management path that can
+prevent the former writer from restarting. A failed or unanswered probe
+does not prove fencing. Provision and test the adapters with the source API,
+network, and database unavailable before enabling a workflow. Provider
+changes and promotion must be safe to retry.
 
 1. Submit `spec.operation` with `mode: Emergency`, the target, and the
    current idle token using a resource-version-checked update.
@@ -334,10 +341,9 @@ KFM saves the approved point and action results to the FailoverEvent before
 retiring the transition. If the controller restarts after committing the new
 active site, it finishes the event from the saved evidence.
 
-For a coordinator at the target site, `deferPeerAliases: true` lets a
-profile with both local and peer aliases publish locally after target
-verification, even while the former cluster's API is unreachable.
-`status.peerAliasesPending` stays set until KFM updates the delegated peer
+After target verification, KFM publishes local aliases and completes
+the emergency operation. If the profile includes peer aliases,
+`status.peerAliasesPending` stays set until KFM updates those
 aliases to the verified target. KFM holds new operations while that
 publication is pending and retains the profile if deletion is requested
 before peer publication finishes. Keep the old writer fenced until its role and
