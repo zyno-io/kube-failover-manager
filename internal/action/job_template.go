@@ -9,6 +9,9 @@ import (
 
 // ValidateJob validates the configured Job before an operation starts.
 func ValidateJob(spec *failover.JobAction) error {
+	if spec.Cluster != failover.OperationTargetPrimary && spec.Cluster != failover.OperationTargetFailover {
+		return fmt.Errorf("job.cluster must be Primary or Failover")
+	}
 	env, err := spec.Environment()
 	if err != nil {
 		return err
@@ -27,6 +30,9 @@ func validateJobTemplate(spec *failover.JobAction, env []failover.EnvVar) error 
 	case "postgres/handoff", "postgres/verify", "pxc/handoff", "pxc/verify":
 	default:
 		return fmt.Errorf("unknown Job template %q", spec.Template)
+	}
+	if spec.Cluster != failover.OperationTargetFailover {
+		return fmt.Errorf("SQL Job templates require job.cluster: Failover")
 	}
 	if spec.Image != "" || len(spec.Command) != 0 || len(spec.Args) != 0 || spec.Script != nil {
 		return fmt.Errorf("the Job template supplies the image and command")

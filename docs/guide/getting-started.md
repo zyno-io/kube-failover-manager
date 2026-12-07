@@ -165,6 +165,7 @@ spec:
       preActions:
         - name: promote-replica
           job:
+            cluster: Failover
             image: "mysql:8.0"
             serviceAccountName: mysql-admin
             script: |

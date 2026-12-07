@@ -120,7 +120,7 @@ func actionView(prefix string, index int, phase failover.FailoverPhase, result f
 		StartedAt: result.StartedAt, CompletedAt: result.CompletedAt,
 	}
 	if result.JobName != "" {
-		view.Job = &actionJob{Name: result.JobName}
+		view.Job = &actionJob{Name: result.JobName, Cluster: result.JobCluster}
 	}
 	return view
 }

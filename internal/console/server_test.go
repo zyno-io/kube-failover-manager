@@ -27,7 +27,7 @@ const (
 
 func testProfile() *failover.FailoverService {
 	active := false
-	job := failover.JobAction{Image: "registry.example.test/action"}
+	job := failover.JobAction{Cluster: failover.OperationTargetFailover, Image: "registry.example.test/action"}
 	return &failover.FailoverService{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "db", Name: "postgres", ResourceVersion: "12"},
 		Spec: failover.FailoverServiceSpec{

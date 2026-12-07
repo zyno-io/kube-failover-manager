@@ -108,7 +108,7 @@ func TestActionType_HTTP(t *testing.T) {
 
 func TestActionType_Job(t *testing.T) {
 	r := &FailoverServiceReconciler{}
-	a := &failoverv1alpha1.FailoverAction{Job: &failoverv1alpha1.JobAction{Image: "alpine"}}
+	a := &failoverv1alpha1.FailoverAction{Job: &failoverv1alpha1.JobAction{Cluster: failoverv1alpha1.OperationTargetPrimary, Image: "alpine"}}
 	if got := r.actionType(a); got != "job" {
 		t.Errorf("expected 'job', got %q", got)
 	}
@@ -1159,9 +1159,9 @@ func TestRunAction_JobCompleted(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(fs, jobObj).WithStatusSubresource(fs).Build()
 	r := &FailoverServiceReconciler{
 		Client: c, ClusterRole: rolePrimary, ClusterID: "test",
-		ActionExecutor: &action.MultiExecutor{Job: &action.JobExecutor{Client: c}},
+		ActionExecutor: &action.MultiExecutor{Job: &action.JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}},
 	}
-	act := &failoverv1alpha1.FailoverAction{Name: "j1", Job: &failoverv1alpha1.JobAction{Image: "alpine"}}
+	act := &failoverv1alpha1.FailoverAction{Name: "j1", Job: &failoverv1alpha1.JobAction{Cluster: failoverv1alpha1.OperationTargetPrimary, Image: "alpine"}}
 	result := &transition.PreActionResults[0]
 	_, err := r.runAction(context.Background(), fs, act, result, transition)
 	if err != nil {
@@ -1194,9 +1194,9 @@ func TestRunAction_JobFailed(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(fs, jobObj).WithStatusSubresource(fs).Build()
 	r := &FailoverServiceReconciler{
 		Client: c, ClusterRole: rolePrimary, ClusterID: "test",
-		ActionExecutor: &action.MultiExecutor{Job: &action.JobExecutor{Client: c}},
+		ActionExecutor: &action.MultiExecutor{Job: &action.JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}},
 	}
-	act := &failoverv1alpha1.FailoverAction{Name: "j1", Job: &failoverv1alpha1.JobAction{Image: "alpine"}}
+	act := &failoverv1alpha1.FailoverAction{Name: "j1", Job: &failoverv1alpha1.JobAction{Cluster: failoverv1alpha1.OperationTargetPrimary, Image: "alpine"}}
 	result := &transition.PreActionResults[0]
 	_, err := r.runAction(context.Background(), fs, act, result, transition)
 	if err != nil {
@@ -1225,9 +1225,9 @@ func TestRunAction_JobStillRunning(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(fs, jobObj).WithStatusSubresource(fs).Build()
 	r := &FailoverServiceReconciler{
 		Client: c, ClusterRole: rolePrimary, ClusterID: "test",
-		ActionExecutor: &action.MultiExecutor{Job: &action.JobExecutor{Client: c}},
+		ActionExecutor: &action.MultiExecutor{Job: &action.JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}},
 	}
-	act := &failoverv1alpha1.FailoverAction{Name: "j1", Job: &failoverv1alpha1.JobAction{Image: "alpine"}}
+	act := &failoverv1alpha1.FailoverAction{Name: "j1", Job: &failoverv1alpha1.JobAction{Cluster: failoverv1alpha1.OperationTargetPrimary, Image: "alpine"}}
 	result := &transition.PreActionResults[0]
 	res, err := r.runAction(context.Background(), fs, act, result, transition)
 	if err != nil {
@@ -1361,7 +1361,7 @@ func TestExecuteActionPhase_PostDoneCompletes(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(fs).WithStatusSubresource(fs).Build()
 	r := &FailoverServiceReconciler{
 		Client: c, ClusterRole: rolePrimary, ClusterID: "test",
-		ActionExecutor: &action.MultiExecutor{Job: &action.JobExecutor{Client: c}},
+		ActionExecutor: &action.MultiExecutor{Job: &action.JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}},
 		Syncer:         &stubSyncer{},
 	}
 
@@ -1443,7 +1443,7 @@ func TestCompleteTransition_Basic(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(fs).WithStatusSubresource(fs).Build()
 	r := &FailoverServiceReconciler{
 		Client: c, ClusterRole: rolePrimary, ClusterID: "test-cluster",
-		ActionExecutor: &action.MultiExecutor{Job: &action.JobExecutor{Client: c}},
+		ActionExecutor: &action.MultiExecutor{Job: &action.JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}},
 		Syncer:         &stubSyncer{},
 	}
 	res, err := r.completeTransition(context.Background(), fs)
@@ -1592,7 +1592,7 @@ func TestCleanupTransitionJobs(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(fs, job1, job2).Build()
 	r := &FailoverServiceReconciler{
 		Client:         c,
-		ActionExecutor: &action.MultiExecutor{Job: &action.JobExecutor{Client: c}},
+		ActionExecutor: &action.MultiExecutor{Job: &action.JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}},
 	}
 	r.cleanupTransitionJobs(context.Background(), fs)
 	j := &batchv1.Job{}

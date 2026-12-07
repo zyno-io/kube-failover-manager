@@ -21,11 +21,11 @@ var _ = Describe("Coordinated operations", func() {
 		ctx := context.Background()
 		hooks := &failoverv1alpha1.TransitionActions{
 			PreActions: []failoverv1alpha1.FailoverAction{
-				{Name: "ready", Job: &failoverv1alpha1.JobAction{Image: "ready:1"}},
-				{Name: "publish", Required: true, Job: &failoverv1alpha1.JobAction{Image: "publish:1"}},
+				{Name: "ready", Job: &failoverv1alpha1.JobAction{Cluster: failoverv1alpha1.OperationTargetPrimary, Image: "ready:1"}},
+				{Name: "publish", Required: true, Job: &failoverv1alpha1.JobAction{Cluster: failoverv1alpha1.OperationTargetPrimary, Image: "publish:1"}},
 			},
 			PostActions: []failoverv1alpha1.FailoverAction{
-				{Name: "verify", Job: &failoverv1alpha1.JobAction{Image: "verify:1"}},
+				{Name: "verify", Job: &failoverv1alpha1.JobAction{Cluster: failoverv1alpha1.OperationTargetPrimary, Image: "verify:1"}},
 			},
 		}
 		target := failoverv1alpha1.ClusterTarget{
@@ -110,10 +110,10 @@ var _ = Describe("Coordinated operations", func() {
 		ctx := context.Background()
 		hooks := &failoverv1alpha1.TransitionActions{
 			PreActions: []failoverv1alpha1.FailoverAction{
-				{Name: "fence", Job: &failoverv1alpha1.JobAction{Image: "fence:1"}},
+				{Name: "fence", Job: &failoverv1alpha1.JobAction{Cluster: failoverv1alpha1.OperationTargetPrimary, Image: "fence:1"}},
 			},
 			PostActions: []failoverv1alpha1.FailoverAction{
-				{Name: "verify", Job: &failoverv1alpha1.JobAction{Image: "verify:1"}},
+				{Name: "verify", Job: &failoverv1alpha1.JobAction{Cluster: failoverv1alpha1.OperationTargetPrimary, Image: "verify:1"}},
 			},
 		}
 		target := failoverv1alpha1.ClusterTarget{

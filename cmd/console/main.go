@@ -23,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	failover "github.com/zyno-io/k8s-failover-manager/api/v1alpha1"
@@ -62,6 +63,33 @@ func assets(dir string) (http.Handler, error) {
 		}
 		files.ServeHTTP(w, r)
 	}), nil
+}
+
+func podLogReader(core *coreclient.CoreV1Client) console.PodLogReader {
+	return func(ctx context.Context, namespace, pod string, options *corev1.PodLogOptions) (io.ReadCloser, error) {
+		return core.Pods(namespace).GetLogs(pod, options).Stream(ctx)
+	}
+}
+
+func peerJobAccess(scheme *runtime.Scheme) (client.Client, console.PodLogReader, error) {
+	kubeconfigPath := os.Getenv("KFM_PEER_JOB_KUBECONFIG")
+	if kubeconfigPath == "" {
+		return nil, nil, nil
+	}
+	cfg, err := clientcmd.BuildConfigFromFlags("", kubeconfigPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load peer Job kubeconfig: %w", err)
+	}
+	cfg.Timeout = 10 * time.Second
+	kube, err := client.New(cfg, client.Options{Scheme: scheme})
+	if err != nil {
+		return nil, nil, err
+	}
+	core, err := coreclient.NewForConfig(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return kube, podLogReader(core), nil
 }
 
 func run(ctx context.Context) error {
@@ -105,10 +133,12 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	peerKube, peerLogs, err := peerJobAccess(scheme)
+	if err != nil {
+		return err
+	}
 	api, err := console.New(console.Config{
-		OpenPodLogs: func(ctx context.Context, namespace, pod string, options *corev1.PodLogOptions) (io.ReadCloser, error) {
-			return core.Pods(namespace).GetLogs(pod, options).Stream(ctx)
-		},
+		OpenPodLogs: podLogReader(core), PeerJobKube: peerKube, OpenPeerJobLogs: peerLogs,
 		GrafanaURL: os.Getenv("KFM_GRAFANA_URL"), GrafanaLokiUID: os.Getenv("KFM_GRAFANA_LOKI_UID"),
 		Kube: kube, Authenticate: authenticate, Profiles: profiles,
 		Origin: os.Getenv("KFM_CONSOLE_ORIGIN"), Environment: os.Getenv("KFM_CONSOLE_ENVIRONMENT"),

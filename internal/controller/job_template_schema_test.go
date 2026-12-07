@@ -24,12 +24,12 @@ var _ = Describe("Job template admission", func() {
 					"primaryModeAddress":"pri.example.test","failoverModeAddress":"fo.example.test",
 					"onFailover":{
 						"preActions":[{"name":"handoff","job":{
-							"template":"postgres/handoff","serviceAccountName":"handoff",
+							"cluster":"Failover","template":"postgres/handoff","serviceAccountName":"handoff",
 							"runbookConfigMap":"inventory","accessSecret":"access",
 							"env":{"LOG_LEVEL":"info"}
 						}}],
 						"postActions":[{"name":"verify","job":{
-							"image":"fixture:1","env":[{"name":"LEGACY","value":"enabled"}]
+							"cluster":"Failover","image":"fixture:1","env":[{"name":"LEGACY","value":"enabled"}]
 						}}]
 					}
 				}
@@ -47,6 +47,11 @@ var _ = Describe("Job template admission", func() {
 		Expect(hooks.PreActions[0].Job.Environment()).To(Equal([]failover.EnvVar{{Name: "LOG_LEVEL", Value: "info"}}))
 		Expect(hooks.PostActions[0].Job.Environment()).To(Equal([]failover.EnvVar{{Name: "LEGACY", Value: "enabled"}}))
 
+		for _, invalid := range []string{"", "Coordinator"} {
+			hooks.PreActions[0].Job.Cluster = invalid
+			Expect(apierrors.IsInvalid(k8sClient.Update(ctx, stored, client.DryRunAll))).To(BeTrue())
+		}
+		hooks.PreActions[0].Job.Cluster = failover.OperationTargetFailover
 		hooks.PreActions[0].Job.Image = "override:1"
 		Expect(apierrors.IsInvalid(k8sClient.Update(ctx, stored, client.DryRunAll))).To(BeTrue())
 	})

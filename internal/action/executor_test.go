@@ -33,7 +33,7 @@ func (m *mockJobExecutor) Execute(_ context.Context, _ *failoverv1alpha1.Failove
 	return m.result, m.err
 }
 
-func (m *mockJobExecutor) Cleanup(_ context.Context, _ string, _ string) error {
+func (m *mockJobExecutor) Cleanup(_ context.Context, _, _, _ string) error {
 	return m.cleanupErr
 }
 
@@ -63,7 +63,7 @@ func TestMultiExecutor_JobDispatch(t *testing.T) {
 	}
 	action := &failoverv1alpha1.FailoverAction{
 		Name: "test",
-		Job:  &failoverv1alpha1.JobAction{Image: "alpine"},
+		Job:  &failoverv1alpha1.JobAction{Cluster: failoverv1alpha1.OperationTargetPrimary, Image: "alpine"},
 	}
 
 	result, err := me.Execute(context.Background(), action, "ns", "prefix", 0)
@@ -168,7 +168,7 @@ func TestMultiExecutor_JobExecutorNil(t *testing.T) {
 	me := &MultiExecutor{}
 	action := &failoverv1alpha1.FailoverAction{
 		Name: "job-nil",
-		Job:  &failoverv1alpha1.JobAction{Image: "alpine"},
+		Job:  &failoverv1alpha1.JobAction{Cluster: failoverv1alpha1.OperationTargetPrimary, Image: "alpine"},
 	}
 
 	_, err := me.Execute(context.Background(), action, "ns", "prefix", 0)
@@ -258,7 +258,7 @@ func TestMultiExecutor_Cleanup(t *testing.T) {
 	je := &mockJobExecutor{}
 	me := &MultiExecutor{Job: je}
 
-	err := me.Cleanup(context.Background(), "my-job", "default")
+	err := me.Cleanup(context.Background(), "my-job", "default", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -268,7 +268,7 @@ func TestMultiExecutor_Cleanup_Error(t *testing.T) {
 	je := &mockJobExecutor{cleanupErr: fmt.Errorf("cleanup failed")}
 	me := &MultiExecutor{Job: je}
 
-	err := me.Cleanup(context.Background(), "my-job", "default")
+	err := me.Cleanup(context.Background(), "my-job", "default", "")
 	if err == nil {
 		t.Fatal("expected cleanup error")
 	}
@@ -277,7 +277,7 @@ func TestMultiExecutor_Cleanup_Error(t *testing.T) {
 func TestMultiExecutor_CleanupNilJob(t *testing.T) {
 	me := &MultiExecutor{}
 
-	err := me.Cleanup(context.Background(), "my-job", "default")
+	err := me.Cleanup(context.Background(), "my-job", "default", "")
 	if err == nil {
 		t.Fatal("expected error when Job executor is nil")
 	}

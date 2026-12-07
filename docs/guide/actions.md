@@ -37,11 +37,12 @@ Makes an HTTP request to a URL. Useful for webhooks, drain endpoints, and API ca
 
 ### Job
 
-Creates a Kubernetes Job to run arbitrary workloads. Ideal for database migrations, data synchronization, or any task requiring specific tooling.
+Creates a Kubernetes Job on the explicitly named site and in the profile namespace.
 
 ```yaml
 - name: promote-replica
   job:
+    cluster: Failover
     image: "mysql:8.0"
     serviceAccountName: mysql-admin
     script: |
@@ -52,6 +53,7 @@ Creates a Kubernetes Job to run arbitrary workloads. Ideal for database migratio
 
 | Field | Default | Description |
 |-------|---------|-------------|
+| `cluster` | — | Required. `Primary` or `Failover` |
 | `image` | — | Container image for an explicitly configured Job |
 | `template` | — | Built-in Job template |
 | `command` | — | Command array. If both `command` and `script` are set, `script` takes precedence. |
@@ -66,22 +68,30 @@ Creates a Kubernetes Job to run arbitrary workloads. Ideal for database migratio
 | `activeDeadlineSeconds` | `300` | Maximum runtime before the Job is terminated |
 | `maxRetries` | `0` | Number of retries on failure (0–10) |
 
-**Behavior:**
-- Asynchronous — the controller creates the Job and polls for completion every 30 seconds (as a safety fallback; Job status changes also trigger reconciles automatically)
-- Idempotent — checks for existing Jobs before creating (safe across controller restarts)
-- Job names include a `transitionID` (Unix nanosecond timestamp) to prevent collisions between transitions
-- Jobs are cleaned up (deleted with background propagation) after the transition completes
-- The Job gets an `OwnerReference` pointing to the `FailoverService` (pods are owned by the Job via the Kubernetes Job controller)
+The selected site's namespace supplies the Job's ServiceAccount, Secrets,
+ConfigMaps, and PVCs. The workflow's traffic destination and
+`spec.coordinatorClusterID` are independent of Job placement. The
+coordinator records the Job's site and checks completion there. Local Jobs
+have a Kubernetes owner reference, and peer Jobs carry the profile UID.
+Cleanup addresses the same site that created the Job.
 
-Secret and ConfigMap references resolve in the Job's namespace. Set `items`
-to select keys and their relative file names. Keep literal credentials out of
-action definitions and restrict who can author Job actions in namespaces that
-contain privileged service accounts or Secrets.
+Local Jobs use the coordinator's installed Kubernetes permissions. For a
+planned Job on the other site, the peer kubeconfig identity needs
+`get`, `create`, and `delete` on `batch/jobs` in the profile namespace.
+Grant those namespace permissions only where profiles intentionally use
+peer Jobs. Keep Job authorship scoped to operators allowed to use the
+namespace's workloads and credentials.
 
-Jobs run in the profile's namespace on the cluster named by
-`spec.coordinatorClusterID`. With a legacy uncoordinated profile, each
-controller executes its local hooks on its own cluster. The site named by
-a planned switchover is the destination for service traffic.
+For live peer Job diagnostics, mount a read-only kubeconfig in the console
+and set `KFM_PEER_JOB_KUBECONFIG` to its path. The console credential needs
+`get` for Jobs, `get` and `list` for Pods, and `get` on `pods/log` in those
+namespaces. Grafana links use the selected site's configured cluster ID.
+
+Every hard-failover Job must select the recovery site. An existing
+installation should finish its active operations before updating the CRD.
+When the new schema is installed, add the existing execution site's
+`cluster` to each Job in the profile and verify the migrated profiles
+before accepting new operations.
 
 Use a map for literal environment strings, for example
 `env: { MODE: verify, LOG_LEVEL: info }`. Kubernetes expands references
@@ -93,6 +103,7 @@ to earlier variables in list order. Use the list form when order or a
 ```yaml
 - name: verify
   job:
+    cluster: Failover
     template: postgres/verify
     runbookConfigMap: postgres-runbook
     accessSecret: primary-sql-access
@@ -129,6 +140,7 @@ executable with `command`. Create a ConfigMap containing
 - name: verify-reserved-ip
   required: true
   job:
+    cluster: Failover
     image: ghcr.io/zyno-io/kube-failover-manager-helpers@sha256:<digest>
     command: [/vultr-reserved-ip]
     automountServiceAccountToken: false
@@ -359,6 +371,7 @@ spec:
       preActions:
         - name: promote-replica
           job:
+            cluster: Failover
             image: "mysql:8.0"
             script: "mysql -e 'STOP REPLICA; RESET REPLICA ALL;'"
 ```

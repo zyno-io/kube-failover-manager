@@ -54,7 +54,7 @@ func newTestReconciler() *FailoverServiceReconciler {
 		},
 		ActionExecutor: &action.MultiExecutor{
 			HTTP:      &action.HTTPExecutor{},
-			Job:       &action.JobExecutor{Client: k8sClient},
+			Job:       &action.JobExecutor{Client: k8sClient, LocalCluster: k8sfailoverv1alpha1.OperationTargetPrimary},
 			Scale:     &action.ScaleExecutor{Client: k8sClient, WaitReady: waitReadyExec},
 			WaitReady: waitReadyExec,
 		},

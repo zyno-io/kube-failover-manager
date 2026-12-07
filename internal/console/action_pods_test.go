@@ -21,6 +21,12 @@ import (
 )
 
 func TestActionPodsAndLogs(t *testing.T) {
+	t.Run("local", func(t *testing.T) { testActionPodsAndLogs(t, false) })
+	t.Run("peer", func(t *testing.T) { testActionPodsAndLogs(t, true) })
+}
+
+func testActionPodsAndLogs(t *testing.T, peer bool) {
+	t.Helper()
 	fs := testProfile()
 	fs.UID = "profile-uid"
 	requested := metav1.NewTime(time.Date(2026, 12, 6, 22, 51, 0, 0, time.UTC))
@@ -57,12 +63,12 @@ func TestActionPodsAndLogs(t *testing.T) {
 	if err := schemes.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(fs, job, pod, other).Build()
 	calls := 0
-	server, err := New(Config{
-		Kube: kube, ClusterID: "recovery", ClusterRole: "failover", Environment: "Staging",
+	cfg := Config{
+		ClusterID: "recovery", ClusterRole: "failover", Environment: "Staging",
 		Origin: testOrigin, Profiles: map[client.ObjectKey]string{client.ObjectKeyFromObject(fs): "PostgreSQL"},
 		GrafanaURL: "https://grafana.example.test", GrafanaLokiUID: "loki",
+		SiteIDs: map[string]string{failover.OperationTargetPrimary: "primary-site"},
 		Authenticate: func(_ context.Context, assertion string) (Identity, error) {
 			return Identity{DisplayName: "test@example.test", Role: assertion}, nil
 		},
@@ -74,7 +80,20 @@ func TestActionPodsAndLogs(t *testing.T) {
 			}
 			return io.NopCloser(strings.NewReader(strings.Repeat("x", logTailBytes+1))), nil
 		},
-	})
+	}
+	clusterID := "recovery"
+	if peer {
+		clusterID = "primary-site"
+		fs.Status.Transition.PreActionResults[0].JobCluster = failover.OperationTargetPrimary
+		job.OwnerReferences = nil
+		job.Annotations = map[string]string{"kfm.zyno.io/owner-uid": string(fs.UID)}
+		cfg.Kube = fake.NewClientBuilder().WithScheme(scheme).WithObjects(fs).Build()
+		cfg.PeerJobKube = fake.NewClientBuilder().WithScheme(scheme).WithObjects(job, pod, other).Build()
+		cfg.OpenPeerJobLogs, cfg.OpenPodLogs = cfg.OpenPodLogs, nil
+	} else {
+		cfg.Kube = fake.NewClientBuilder().WithScheme(scheme).WithObjects(fs, job, pod, other).Build()
+	}
+	server, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +106,9 @@ func TestActionPodsAndLogs(t *testing.T) {
 	}
 	if len(op.Actions) != 1 || op.Actions[0].Job == nil || len(op.Actions[0].Job.Pods) != 1 {
 		t.Fatalf("expected one visible action Pod: %s", res.Body.String())
+	}
+	if !strings.Contains(op.Actions[0].Job.GrafanaLogsURL, clusterID) {
+		t.Fatalf("Grafana logs did not use cluster %s", clusterID)
 	}
 	visible := op.Actions[0].Job.Pods[0]
 	if visible.Name != pod.Name || len(visible.Containers) != 1 || visible.Containers[0].Reason != "ImagePullBackOff" ||
@@ -104,14 +126,14 @@ func TestActionPodsAndLogs(t *testing.T) {
 }
 
 func TestHistoricalGrafanaLink(t *testing.T) {
-	grafana, err := newGrafanaLogs("https://grafana.example.test/team", "loki", "recovery")
+	grafana, err := newGrafanaLogs("https://grafana.example.test/team", "loki")
 	if err != nil {
 		t.Fatal(err)
 	}
 	finish := metav1.NewTime(time.Unix(1800, 0))
 	start := metav1.NewTime(time.Unix(1600, 0))
 	step := action{Job: &actionJob{Name: "handoff-job"}, StartedAt: &start, CompletedAt: &finish}
-	link, err := url.Parse(grafana.link("db", step, time.Unix(3600, 0)))
+	link, err := url.Parse(grafana.link("db", step, time.Unix(3600, 0), "recovery"))
 	if err != nil {
 		t.Fatal(err)
 	}

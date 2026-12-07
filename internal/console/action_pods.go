@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -16,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	failover "github.com/zyno-io/k8s-failover-manager/api/v1alpha1"
+	jobaction "github.com/zyno-io/k8s-failover-manager/internal/action"
 )
 
 const (
@@ -28,6 +30,7 @@ type PodLogReader func(context.Context, string, string, *corev1.PodLogOptions) (
 
 type actionJob struct {
 	Name           string      `json:"name"`
+	Cluster        string      `json:"-"`
 	Pods           []actionPod `json:"pods,omitempty"`
 	GrafanaLogsURL string      `json:"grafanaLogsUrl,omitempty"`
 }
@@ -50,15 +53,28 @@ type actionContainer struct {
 
 var errActionObjectNotFound = errors.New("action object not found")
 
-func (s *Server) actionJob(ctx context.Context, fs *failover.FailoverService, step action) (*batchv1.Job, error) {
+func (s *Server) peerJob(step action) bool {
+	return step.Job.Cluster != "" && !strings.EqualFold(s.coordinator.ClusterRole, step.Job.Cluster)
+}
+
+func (s *Server) actionKube(step action) (client.Client, PodLogReader, error) {
+	if !s.peerJob(step) {
+		return s.kube, s.openPodLogs, nil
+	}
+	if s.peerJobKube == nil {
+		return nil, nil, fmt.Errorf("peer Job observation is not configured")
+	}
+	return s.peerJobKube, s.openPeerJobLogs, nil
+}
+
+func (s *Server) actionJob(ctx context.Context, kube client.Client, fs *failover.FailoverService, step action) (*batchv1.Job, error) {
 	job := &batchv1.Job{}
-	err := s.kube.Get(ctx, client.ObjectKey{Namespace: fs.Namespace, Name: step.Job.Name}, job)
+	err := kube.Get(ctx, client.ObjectKey{Namespace: fs.Namespace, Name: step.Job.Name}, job)
 	if err != nil {
 		return nil, err
 	}
-	owner := metav1.GetControllerOf(job)
-	if owner == nil || owner.Kind != "FailoverService" || owner.APIVersion != failover.GroupVersion.String() ||
-		owner.Name != fs.Name || owner.UID != fs.UID || !job.DeletionTimestamp.IsZero() {
+	owner := metav1.NewControllerRef(fs, failover.GroupVersion.WithKind("FailoverService"))
+	if !jobaction.JobBelongsTo(job, owner, s.peerJob(step)) {
 		return nil, errActionObjectNotFound
 	}
 	return job, nil
@@ -71,16 +87,24 @@ func (s *Server) enrichActions(ctx context.Context, fs *failover.FailoverService
 		if step.Job == nil {
 			continue
 		}
-		step.Job.GrafanaLogsURL = s.grafana.link(fs.Namespace, *step, time.Now())
+		clusterID := s.coordinator.ClusterID
+		if s.peerJob(*step) {
+			clusterID = s.siteIDs[step.Job.Cluster]
+		}
+		step.Job.GrafanaLogsURL = s.grafana.link(fs.Namespace, *step, time.Now(), clusterID)
 		if current == nil || current.ID != op.ID {
 			continue
 		}
-		job, err := s.actionJob(ctx, fs, *step)
+		kube, _, err := s.actionKube(*step)
+		if err != nil {
+			continue
+		}
+		job, err := s.actionJob(ctx, kube, fs, *step)
 		if err != nil {
 			continue
 		}
 		pods := &corev1.PodList{}
-		err = s.kube.List(ctx, pods, client.InNamespace(job.Namespace), client.MatchingLabels{
+		err = kube.List(ctx, pods, client.InNamespace(job.Namespace), client.MatchingLabels{
 			batchv1.ControllerUidLabel: string(job.UID),
 		}, client.Limit(maxActionPods))
 		if err != nil {
@@ -153,7 +177,13 @@ func (s *Server) readActionLogs(w http.ResponseWriter, r *http.Request, identity
 		problem(w, http.StatusNotFound, "not-found", "Action Job not found")
 		return
 	}
-	job, err := s.actionJob(r.Context(), fs, op.Actions[index])
+	step := op.Actions[index]
+	kube, openLogs, err := s.actionKube(step)
+	if err != nil {
+		unavailable(w, err)
+		return
+	}
+	job, err := s.actionJob(r.Context(), kube, fs, step)
 	if err != nil {
 		actionObjectError(w, err)
 		return
@@ -164,7 +194,7 @@ func (s *Server) readActionLogs(w http.ResponseWriter, r *http.Request, identity
 		problem(w, http.StatusNotFound, "not-found", "Action pod not found")
 		return
 	}
-	if err := s.kube.Get(r.Context(), key, pod); err != nil {
+	if err := kube.Get(r.Context(), key, pod); err != nil {
 		actionObjectError(w, err)
 		return
 	}
@@ -175,11 +205,11 @@ func (s *Server) readActionLogs(w http.ResponseWriter, r *http.Request, identity
 		problem(w, http.StatusNotFound, "not-found", "Action container not found")
 		return
 	}
-	if s.openPodLogs == nil {
+	if openLogs == nil {
 		unavailable(w, fmt.Errorf("pod logs are unavailable"))
 		return
 	}
-	stream, err := s.openPodLogs(r.Context(), pod.Namespace, pod.Name, &corev1.PodLogOptions{
+	stream, err := openLogs(r.Context(), pod.Namespace, pod.Name, &corev1.PodLogOptions{
 		Container: container, TailLines: new(int64(logTailLines)), LimitBytes: new(int64(logTailBytes)), Timestamps: true,
 	})
 	if apierrors.IsBadRequest(err) {
@@ -197,7 +227,7 @@ func (s *Server) readActionLogs(w http.ResponseWriter, r *http.Request, identity
 		return
 	}
 	latest := &corev1.Pod{}
-	if err := s.kube.Get(r.Context(), key, latest); err != nil {
+	if err := kube.Get(r.Context(), key, latest); err != nil {
 		actionObjectError(w, err)
 		return
 	}
