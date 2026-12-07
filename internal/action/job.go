@@ -19,8 +19,15 @@ import (
 
 const maxJobNameLen = 63
 const maxLabelValueLen = 63
+const enabledLabelValue = "true"
 
 type jobOwnerVerificationKey struct{}
+type jobEnvironmentKey struct{}
+
+// ContextWithJobEnvironment supplies controller-owned variables at execution time.
+func ContextWithJobEnvironment(ctx context.Context, env []failoverv1alpha1.EnvVar) context.Context {
+	return context.WithValue(ctx, jobEnvironmentKey{}, env)
+}
 
 // ContextWithJobOwnerVerification requires an existing Job to belong to the action's owner.
 func ContextWithJobOwnerVerification(ctx context.Context) context.Context {
@@ -34,7 +41,8 @@ const (
 
 // JobExecutor executes Job-based actions.
 type JobExecutor struct {
-	Client client.Client
+	Client       client.Client
+	HelpersImage string
 }
 
 // jobName generates a deterministic job name from the prefix and index.
@@ -74,8 +82,17 @@ func (e *JobExecutor) Execute(ctx context.Context, action *failoverv1alpha1.Fail
 	}
 
 	if errors.IsNotFound(err) {
-		// Create the Job
-		job := e.buildJob(name, namespace, spec, namePrefix, OwnerRefFromContext(ctx))
+		env, err := spec.Environment()
+		if err != nil {
+			return nil, err
+		}
+		direction, _ := TransitionDirectionFromContext(ctx)
+		spec, env, err = expandJobTemplate(spec, env, e.HelpersImage, direction)
+		if err != nil {
+			return nil, err
+		}
+		injected, _ := ctx.Value(jobEnvironmentKey{}).([]failoverv1alpha1.EnvVar)
+		job := e.buildJob(name, namespace, spec, append(env, injected...), namePrefix, OwnerRefFromContext(ctx))
 		if err := e.Client.Create(ctx, job); err != nil {
 			return nil, fmt.Errorf("creating job %s: %w", name, err)
 		}
@@ -108,7 +125,13 @@ func (e *JobExecutor) checkJobStatus(job *batchv1.Job, name string) *Result {
 	return &Result{Completed: false, JobName: name, Message: "Job running"}
 }
 
-func (e *JobExecutor) buildJob(name, namespace string, spec *failoverv1alpha1.JobAction, ownerPrefix string, ownerRef *metav1.OwnerReference) *batchv1.Job {
+func (e *JobExecutor) buildJob(
+	name, namespace string,
+	spec *failoverv1alpha1.JobAction,
+	env []failoverv1alpha1.EnvVar,
+	ownerPrefix string,
+	ownerRef *metav1.OwnerReference,
+) *batchv1.Job {
 	activeDeadline := defaultActiveDeadlineSeconds
 	if spec.ActiveDeadlineSeconds != nil {
 		activeDeadline = *spec.ActiveDeadlineSeconds
@@ -124,8 +147,8 @@ func (e *JobExecutor) buildJob(name, namespace string, spec *failoverv1alpha1.Jo
 		command = []string{"/bin/sh", "-c", *spec.Script}
 	}
 
-	envVars := make([]corev1.EnvVar, len(spec.Env))
-	for i, value := range spec.Env {
+	envVars := make([]corev1.EnvVar, len(env))
+	for i, value := range env {
 		envVars[i] = corev1.EnvVar{Name: value.Name, Value: value.Value}
 		if value.ValueFrom == nil {
 			continue
@@ -186,7 +209,7 @@ func (e *JobExecutor) buildJob(name, namespace string, spec *failoverv1alpha1.Jo
 
 	podLabels := map[string]string{}
 	maps.Copy(podLabels, spec.PodLabels)
-	podLabels["kfm.zyno.io/action-job"] = "true"
+	podLabels["kfm.zyno.io/action-job"] = enabledLabelValue
 
 	job := &batchv1.Job{
 		ObjectMeta: objectMeta,

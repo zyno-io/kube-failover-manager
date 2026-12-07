@@ -10,6 +10,8 @@ failoverConfig:
   remoteKubeconfigNamespace: ""
   # disableRemoteSync permits scoped peer API access without the legacy peer watch or sync.
   disableRemoteSync: false
+  # helpersImage is the release-pinned image for built-in Job templates.
+  helpersImage: ""
 
 # Controller manager image
 image:

@@ -61,6 +61,8 @@ spec:
                   key: remote-kubeconfig-namespace
             - name: REMOTE_SYNC_DISABLED
               value: {{ .Values.failoverConfig.disableRemoteSync | quote }}
+            - name: KFM_HELPERS_IMAGE
+              value: {{ .Values.failoverConfig.helpersImage | default "" | quote }}
             - name: CONTROLLER_NAMESPACE
               valueFrom:
                 fieldRef:

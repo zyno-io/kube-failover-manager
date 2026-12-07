@@ -120,6 +120,11 @@ spec:
                     description: fenceSource fences all possible source writers and
                       proves the fence survives restart.
                     properties:
+                      accessSecret:
+                        description: accessSecret supplies the peer kubeconfig and
+                          credentials in the Job namespace.
+                        minLength: 1
+                        type: string
                       activeDeadlineSeconds:
                         description: activeDeadlineSeconds is the Job timeout. Defaults
                           to 300.
@@ -142,63 +147,10 @@ spec:
                           type: string
                         type: array
                       env:
-                        description: env defines environment variables for the Job
-                          container.
-                        items:
-                          description: EnvVar supplies a literal value or a reference
-                            to a value in the Job namespace.
-                          properties:
-                            name:
-                              type: string
-                            value:
-                              type: string
-                            valueFrom:
-                              description: JobEnvValueRef selects one required existing
-                                Secret or ConfigMap key.
-                              properties:
-                                configMapKeyRef:
-                                  description: JobKeyRef identifies a key in an existing
-                                    object in the Job namespace.
-                                  properties:
-                                    key:
-                                      minLength: 1
-                                      type: string
-                                    name:
-                                      minLength: 1
-                                      type: string
-                                  required:
-                                  - key
-                                  - name
-                                  type: object
-                                secretKeyRef:
-                                  description: JobKeyRef identifies a key in an existing
-                                    object in the Job namespace.
-                                  properties:
-                                    key:
-                                      minLength: 1
-                                      type: string
-                                    name:
-                                      minLength: 1
-                                      type: string
-                                  required:
-                                  - key
-                                  - name
-                                  type: object
-                              type: object
-                              x-kubernetes-validations:
-                              - message: exactly one value source must be set
-                                rule: '(has(self.secretKeyRef) ? 1 : 0) + (has(self.configMapKeyRef)
-                                  ? 1 : 0) == 1'
-                          required:
-                          - name
-                          type: object
-                          x-kubernetes-validations:
-                          - message: a reference cannot be used with a non-empty literal
-                              value
-                            rule: '!has(self.valueFrom) || !has(self.value) || size(self.value)
-                              == 0'
-                        maxItems: 1024
-                        type: array
+                        description: |-
+                          env accepts a map of string literals or a list of Kubernetes-style
+                          entries for ordered values and Secret or ConfigMap key references.
+                        x-kubernetes-preserve-unknown-fields: true
                       fileMounts:
                         description: fileMounts mounts Secrets, ConfigMaps, or existing
                           persistent claims in the Job's namespace.
@@ -292,6 +244,7 @@ spec:
                         x-kubernetes-list-type: map
                       image:
                         description: image is the container image to use.
+                        minLength: 1
                         type: string
                       maxRetries:
                         description: maxRetries maps to Job backoffLimit. Defaults
@@ -314,6 +267,11 @@ spec:
                         format: int64
                         minimum: 1
                         type: integer
+                      runbookConfigMap:
+                        description: runbookConfigMap supplies sites.json and other
+                          inputs in the Job namespace.
+                        minLength: 1
+                        type: string
                       script:
                         description: script wraps the provided script in /bin/sh -c.
                         type: string
@@ -321,17 +279,32 @@ spec:
                         description: serviceAccountName is the service account for
                           the Job pod.
                         type: string
+                      template:
+                        description: template selects a built-in Job from the controller's
+                          configured helpers image.
+                        enum:
+                        - postgres/handoff
+                        - postgres/verify
+                        - pxc/handoff
+                        - pxc/verify
+                        type: string
                       workingDir:
                         description: workingDir is an absolute directory in the container.
                         pattern: ^/
                         type: string
-                    required:
-                    - image
                     type: object
+                    x-kubernetes-validations:
+                    - message: provide exactly one Job template or image
+                      rule: has(self.template) != has(self.image)
                   promoteTarget:
                     description: promoteTarget confirms the approved recovery point
                       and source fence before promoting.
                     properties:
+                      accessSecret:
+                        description: accessSecret supplies the peer kubeconfig and
+                          credentials in the Job namespace.
+                        minLength: 1
+                        type: string
                       activeDeadlineSeconds:
                         description: activeDeadlineSeconds is the Job timeout. Defaults
                           to 300.
@@ -354,63 +327,10 @@ spec:
                           type: string
                         type: array
                       env:
-                        description: env defines environment variables for the Job
-                          container.
-                        items:
-                          description: EnvVar supplies a literal value or a reference
-                            to a value in the Job namespace.
-                          properties:
-                            name:
-                              type: string
-                            value:
-                              type: string
-                            valueFrom:
-                              description: JobEnvValueRef selects one required existing
-                                Secret or ConfigMap key.
-                              properties:
-                                configMapKeyRef:
-                                  description: JobKeyRef identifies a key in an existing
-                                    object in the Job namespace.
-                                  properties:
-                                    key:
-                                      minLength: 1
-                                      type: string
-                                    name:
-                                      minLength: 1
-                                      type: string
-                                  required:
-                                  - key
-                                  - name
-                                  type: object
-                                secretKeyRef:
-                                  description: JobKeyRef identifies a key in an existing
-                                    object in the Job namespace.
-                                  properties:
-                                    key:
-                                      minLength: 1
-                                      type: string
-                                    name:
-                                      minLength: 1
-                                      type: string
-                                  required:
-                                  - key
-                                  - name
-                                  type: object
-                              type: object
-                              x-kubernetes-validations:
-                              - message: exactly one value source must be set
-                                rule: '(has(self.secretKeyRef) ? 1 : 0) + (has(self.configMapKeyRef)
-                                  ? 1 : 0) == 1'
-                          required:
-                          - name
-                          type: object
-                          x-kubernetes-validations:
-                          - message: a reference cannot be used with a non-empty literal
-                              value
-                            rule: '!has(self.valueFrom) || !has(self.value) || size(self.value)
-                              == 0'
-                        maxItems: 1024
-                        type: array
+                        description: |-
+                          env accepts a map of string literals or a list of Kubernetes-style
+                          entries for ordered values and Secret or ConfigMap key references.
+                        x-kubernetes-preserve-unknown-fields: true
                       fileMounts:
                         description: fileMounts mounts Secrets, ConfigMaps, or existing
                           persistent claims in the Job's namespace.
@@ -504,6 +424,7 @@ spec:
                         x-kubernetes-list-type: map
                       image:
                         description: image is the container image to use.
+                        minLength: 1
                         type: string
                       maxRetries:
                         description: maxRetries maps to Job backoffLimit. Defaults
@@ -526,6 +447,11 @@ spec:
                         format: int64
                         minimum: 1
                         type: integer
+                      runbookConfigMap:
+                        description: runbookConfigMap supplies sites.json and other
+                          inputs in the Job namespace.
+                        minLength: 1
+                        type: string
                       script:
                         description: script wraps the provided script in /bin/sh -c.
                         type: string
@@ -533,17 +459,32 @@ spec:
                         description: serviceAccountName is the service account for
                           the Job pod.
                         type: string
+                      template:
+                        description: template selects a built-in Job from the controller's
+                          configured helpers image.
+                        enum:
+                        - postgres/handoff
+                        - postgres/verify
+                        - pxc/handoff
+                        - pxc/verify
+                        type: string
                       workingDir:
                         description: workingDir is an absolute directory in the container.
                         pattern: ^/
                         type: string
-                    required:
-                    - image
                     type: object
+                    x-kubernetes-validations:
+                    - message: provide exactly one Job template or image
+                      rule: has(self.template) != has(self.image)
                   recordRecoveryPoint:
                     description: recordRecoveryPoint writes the durable position and
                       possible data loss as JSON to /dev/termination-log.
                     properties:
+                      accessSecret:
+                        description: accessSecret supplies the peer kubeconfig and
+                          credentials in the Job namespace.
+                        minLength: 1
+                        type: string
                       activeDeadlineSeconds:
                         description: activeDeadlineSeconds is the Job timeout. Defaults
                           to 300.
@@ -566,63 +507,10 @@ spec:
                           type: string
                         type: array
                       env:
-                        description: env defines environment variables for the Job
-                          container.
-                        items:
-                          description: EnvVar supplies a literal value or a reference
-                            to a value in the Job namespace.
-                          properties:
-                            name:
-                              type: string
-                            value:
-                              type: string
-                            valueFrom:
-                              description: JobEnvValueRef selects one required existing
-                                Secret or ConfigMap key.
-                              properties:
-                                configMapKeyRef:
-                                  description: JobKeyRef identifies a key in an existing
-                                    object in the Job namespace.
-                                  properties:
-                                    key:
-                                      minLength: 1
-                                      type: string
-                                    name:
-                                      minLength: 1
-                                      type: string
-                                  required:
-                                  - key
-                                  - name
-                                  type: object
-                                secretKeyRef:
-                                  description: JobKeyRef identifies a key in an existing
-                                    object in the Job namespace.
-                                  properties:
-                                    key:
-                                      minLength: 1
-                                      type: string
-                                    name:
-                                      minLength: 1
-                                      type: string
-                                  required:
-                                  - key
-                                  - name
-                                  type: object
-                              type: object
-                              x-kubernetes-validations:
-                              - message: exactly one value source must be set
-                                rule: '(has(self.secretKeyRef) ? 1 : 0) + (has(self.configMapKeyRef)
-                                  ? 1 : 0) == 1'
-                          required:
-                          - name
-                          type: object
-                          x-kubernetes-validations:
-                          - message: a reference cannot be used with a non-empty literal
-                              value
-                            rule: '!has(self.valueFrom) || !has(self.value) || size(self.value)
-                              == 0'
-                        maxItems: 1024
-                        type: array
+                        description: |-
+                          env accepts a map of string literals or a list of Kubernetes-style
+                          entries for ordered values and Secret or ConfigMap key references.
+                        x-kubernetes-preserve-unknown-fields: true
                       fileMounts:
                         description: fileMounts mounts Secrets, ConfigMaps, or existing
                           persistent claims in the Job's namespace.
@@ -716,6 +604,7 @@ spec:
                         x-kubernetes-list-type: map
                       image:
                         description: image is the container image to use.
+                        minLength: 1
                         type: string
                       maxRetries:
                         description: maxRetries maps to Job backoffLimit. Defaults
@@ -738,6 +627,11 @@ spec:
                         format: int64
                         minimum: 1
                         type: integer
+                      runbookConfigMap:
+                        description: runbookConfigMap supplies sites.json and other
+                          inputs in the Job namespace.
+                        minLength: 1
+                        type: string
                       script:
                         description: script wraps the provided script in /bin/sh -c.
                         type: string
@@ -745,13 +639,23 @@ spec:
                         description: serviceAccountName is the service account for
                           the Job pod.
                         type: string
+                      template:
+                        description: template selects a built-in Job from the controller's
+                          configured helpers image.
+                        enum:
+                        - postgres/handoff
+                        - postgres/verify
+                        - pxc/handoff
+                        - pxc/verify
+                        type: string
                       workingDir:
                         description: workingDir is an absolute directory in the container.
                         pattern: ^/
                         type: string
-                    required:
-                    - image
                     type: object
+                    x-kubernetes-validations:
+                    - message: provide exactly one Job template or image
+                      rule: has(self.template) != has(self.image)
                   targets:
                     description: targets lists the sites this workflow can recover.
                       Jobs receive the requested site at runtime.
@@ -768,6 +672,11 @@ spec:
                     description: verifySourceFence confirms the independent fence
                       is still enforced after approval.
                     properties:
+                      accessSecret:
+                        description: accessSecret supplies the peer kubeconfig and
+                          credentials in the Job namespace.
+                        minLength: 1
+                        type: string
                       activeDeadlineSeconds:
                         description: activeDeadlineSeconds is the Job timeout. Defaults
                           to 300.
@@ -790,63 +699,10 @@ spec:
                           type: string
                         type: array
                       env:
-                        description: env defines environment variables for the Job
-                          container.
-                        items:
-                          description: EnvVar supplies a literal value or a reference
-                            to a value in the Job namespace.
-                          properties:
-                            name:
-                              type: string
-                            value:
-                              type: string
-                            valueFrom:
-                              description: JobEnvValueRef selects one required existing
-                                Secret or ConfigMap key.
-                              properties:
-                                configMapKeyRef:
-                                  description: JobKeyRef identifies a key in an existing
-                                    object in the Job namespace.
-                                  properties:
-                                    key:
-                                      minLength: 1
-                                      type: string
-                                    name:
-                                      minLength: 1
-                                      type: string
-                                  required:
-                                  - key
-                                  - name
-                                  type: object
-                                secretKeyRef:
-                                  description: JobKeyRef identifies a key in an existing
-                                    object in the Job namespace.
-                                  properties:
-                                    key:
-                                      minLength: 1
-                                      type: string
-                                    name:
-                                      minLength: 1
-                                      type: string
-                                  required:
-                                  - key
-                                  - name
-                                  type: object
-                              type: object
-                              x-kubernetes-validations:
-                              - message: exactly one value source must be set
-                                rule: '(has(self.secretKeyRef) ? 1 : 0) + (has(self.configMapKeyRef)
-                                  ? 1 : 0) == 1'
-                          required:
-                          - name
-                          type: object
-                          x-kubernetes-validations:
-                          - message: a reference cannot be used with a non-empty literal
-                              value
-                            rule: '!has(self.valueFrom) || !has(self.value) || size(self.value)
-                              == 0'
-                        maxItems: 1024
-                        type: array
+                        description: |-
+                          env accepts a map of string literals or a list of Kubernetes-style
+                          entries for ordered values and Secret or ConfigMap key references.
+                        x-kubernetes-preserve-unknown-fields: true
                       fileMounts:
                         description: fileMounts mounts Secrets, ConfigMaps, or existing
                           persistent claims in the Job's namespace.
@@ -940,6 +796,7 @@ spec:
                         x-kubernetes-list-type: map
                       image:
                         description: image is the container image to use.
+                        minLength: 1
                         type: string
                       maxRetries:
                         description: maxRetries maps to Job backoffLimit. Defaults
@@ -962,6 +819,11 @@ spec:
                         format: int64
                         minimum: 1
                         type: integer
+                      runbookConfigMap:
+                        description: runbookConfigMap supplies sites.json and other
+                          inputs in the Job namespace.
+                        minLength: 1
+                        type: string
                       script:
                         description: script wraps the provided script in /bin/sh -c.
                         type: string
@@ -969,17 +831,32 @@ spec:
                         description: serviceAccountName is the service account for
                           the Job pod.
                         type: string
+                      template:
+                        description: template selects a built-in Job from the controller's
+                          configured helpers image.
+                        enum:
+                        - postgres/handoff
+                        - postgres/verify
+                        - pxc/handoff
+                        - pxc/verify
+                        type: string
                       workingDir:
                         description: workingDir is an absolute directory in the container.
                         pattern: ^/
                         type: string
-                    required:
-                    - image
                     type: object
+                    x-kubernetes-validations:
+                    - message: provide exactly one Job template or image
+                      rule: has(self.template) != has(self.image)
                   verifyTarget:
                     description: verifyTarget confirms the promoted service can serve
                       before KFM publishes its address.
                     properties:
+                      accessSecret:
+                        description: accessSecret supplies the peer kubeconfig and
+                          credentials in the Job namespace.
+                        minLength: 1
+                        type: string
                       activeDeadlineSeconds:
                         description: activeDeadlineSeconds is the Job timeout. Defaults
                           to 300.
@@ -1002,63 +879,10 @@ spec:
                           type: string
                         type: array
                       env:
-                        description: env defines environment variables for the Job
-                          container.
-                        items:
-                          description: EnvVar supplies a literal value or a reference
-                            to a value in the Job namespace.
-                          properties:
-                            name:
-                              type: string
-                            value:
-                              type: string
-                            valueFrom:
-                              description: JobEnvValueRef selects one required existing
-                                Secret or ConfigMap key.
-                              properties:
-                                configMapKeyRef:
-                                  description: JobKeyRef identifies a key in an existing
-                                    object in the Job namespace.
-                                  properties:
-                                    key:
-                                      minLength: 1
-                                      type: string
-                                    name:
-                                      minLength: 1
-                                      type: string
-                                  required:
-                                  - key
-                                  - name
-                                  type: object
-                                secretKeyRef:
-                                  description: JobKeyRef identifies a key in an existing
-                                    object in the Job namespace.
-                                  properties:
-                                    key:
-                                      minLength: 1
-                                      type: string
-                                    name:
-                                      minLength: 1
-                                      type: string
-                                  required:
-                                  - key
-                                  - name
-                                  type: object
-                              type: object
-                              x-kubernetes-validations:
-                              - message: exactly one value source must be set
-                                rule: '(has(self.secretKeyRef) ? 1 : 0) + (has(self.configMapKeyRef)
-                                  ? 1 : 0) == 1'
-                          required:
-                          - name
-                          type: object
-                          x-kubernetes-validations:
-                          - message: a reference cannot be used with a non-empty literal
-                              value
-                            rule: '!has(self.valueFrom) || !has(self.value) || size(self.value)
-                              == 0'
-                        maxItems: 1024
-                        type: array
+                        description: |-
+                          env accepts a map of string literals or a list of Kubernetes-style
+                          entries for ordered values and Secret or ConfigMap key references.
+                        x-kubernetes-preserve-unknown-fields: true
                       fileMounts:
                         description: fileMounts mounts Secrets, ConfigMaps, or existing
                           persistent claims in the Job's namespace.
@@ -1152,6 +976,7 @@ spec:
                         x-kubernetes-list-type: map
                       image:
                         description: image is the container image to use.
+                        minLength: 1
                         type: string
                       maxRetries:
                         description: maxRetries maps to Job backoffLimit. Defaults
@@ -1174,6 +999,11 @@ spec:
                         format: int64
                         minimum: 1
                         type: integer
+                      runbookConfigMap:
+                        description: runbookConfigMap supplies sites.json and other
+                          inputs in the Job namespace.
+                        minLength: 1
+                        type: string
                       script:
                         description: script wraps the provided script in /bin/sh -c.
                         type: string
@@ -1181,13 +1011,23 @@ spec:
                         description: serviceAccountName is the service account for
                           the Job pod.
                         type: string
+                      template:
+                        description: template selects a built-in Job from the controller's
+                          configured helpers image.
+                        enum:
+                        - postgres/handoff
+                        - postgres/verify
+                        - pxc/handoff
+                        - pxc/verify
+                        type: string
                       workingDir:
                         description: workingDir is an absolute directory in the container.
                         pattern: ^/
                         type: string
-                    required:
-                    - image
                     type: object
+                    x-kubernetes-validations:
+                    - message: provide exactly one Job template or image
+                      rule: has(self.template) != has(self.image)
                 required:
                 - fenceSource
                 - promoteTarget
@@ -1276,6 +1116,11 @@ spec:
                             job:
                               description: job defines a Kubernetes Job action.
                               properties:
+                                accessSecret:
+                                  description: accessSecret supplies the peer kubeconfig
+                                    and credentials in the Job namespace.
+                                  minLength: 1
+                                  type: string
                                 activeDeadlineSeconds:
                                   description: activeDeadlineSeconds is the Job timeout.
                                     Defaults to 300.
@@ -1298,65 +1143,10 @@ spec:
                                     type: string
                                   type: array
                                 env:
-                                  description: env defines environment variables for
-                                    the Job container.
-                                  items:
-                                    description: EnvVar supplies a literal value or
-                                      a reference to a value in the Job namespace.
-                                    properties:
-                                      name:
-                                        type: string
-                                      value:
-                                        type: string
-                                      valueFrom:
-                                        description: JobEnvValueRef selects one required
-                                          existing Secret or ConfigMap key.
-                                        properties:
-                                          configMapKeyRef:
-                                            description: JobKeyRef identifies a key
-                                              in an existing object in the Job namespace.
-                                            properties:
-                                              key:
-                                                minLength: 1
-                                                type: string
-                                              name:
-                                                minLength: 1
-                                                type: string
-                                            required:
-                                            - key
-                                            - name
-                                            type: object
-                                          secretKeyRef:
-                                            description: JobKeyRef identifies a key
-                                              in an existing object in the Job namespace.
-                                            properties:
-                                              key:
-                                                minLength: 1
-                                                type: string
-                                              name:
-                                                minLength: 1
-                                                type: string
-                                            required:
-                                            - key
-                                            - name
-                                            type: object
-                                        type: object
-                                        x-kubernetes-validations:
-                                        - message: exactly one value source must be
-                                            set
-                                          rule: '(has(self.secretKeyRef) ? 1 : 0)
-                                            + (has(self.configMapKeyRef) ? 1 : 0)
-                                            == 1'
-                                    required:
-                                    - name
-                                    type: object
-                                    x-kubernetes-validations:
-                                    - message: a reference cannot be used with a non-empty
-                                        literal value
-                                      rule: '!has(self.valueFrom) || !has(self.value)
-                                        || size(self.value) == 0'
-                                  maxItems: 1024
-                                  type: array
+                                  description: |-
+                                    env accepts a map of string literals or a list of Kubernetes-style
+                                    entries for ordered values and Secret or ConfigMap key references.
+                                  x-kubernetes-preserve-unknown-fields: true
                                 fileMounts:
                                   description: fileMounts mounts Secrets, ConfigMaps,
                                     or existing persistent claims in the Job's namespace.
@@ -1450,6 +1240,7 @@ spec:
                                   x-kubernetes-list-type: map
                                 image:
                                   description: image is the container image to use.
+                                  minLength: 1
                                   type: string
                                 maxRetries:
                                   description: maxRetries maps to Job backoffLimit.
@@ -1472,6 +1263,11 @@ spec:
                                   format: int64
                                   minimum: 1
                                   type: integer
+                                runbookConfigMap:
+                                  description: runbookConfigMap supplies sites.json
+                                    and other inputs in the Job namespace.
+                                  minLength: 1
+                                  type: string
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -1480,14 +1276,24 @@ spec:
                                   description: serviceAccountName is the service account
                                     for the Job pod.
                                   type: string
+                                template:
+                                  description: template selects a built-in Job from
+                                    the controller's configured helpers image.
+                                  enum:
+                                  - postgres/handoff
+                                  - postgres/verify
+                                  - pxc/handoff
+                                  - pxc/verify
+                                  type: string
                                 workingDir:
                                   description: workingDir is an absolute directory
                                     in the container.
                                   pattern: ^/
                                   type: string
-                              required:
-                              - image
                               type: object
+                              x-kubernetes-validations:
+                              - message: provide exactly one Job template or image
+                                rule: has(self.template) != has(self.image)
                             maxRetries:
                               description: maxRetries overrides the default number
                                 of transient-error retries for this action. Defaults
@@ -1705,6 +1511,11 @@ spec:
                             job:
                               description: job defines a Kubernetes Job action.
                               properties:
+                                accessSecret:
+                                  description: accessSecret supplies the peer kubeconfig
+                                    and credentials in the Job namespace.
+                                  minLength: 1
+                                  type: string
                                 activeDeadlineSeconds:
                                   description: activeDeadlineSeconds is the Job timeout.
                                     Defaults to 300.
@@ -1727,65 +1538,10 @@ spec:
                                     type: string
                                   type: array
                                 env:
-                                  description: env defines environment variables for
-                                    the Job container.
-                                  items:
-                                    description: EnvVar supplies a literal value or
-                                      a reference to a value in the Job namespace.
-                                    properties:
-                                      name:
-                                        type: string
-                                      value:
-                                        type: string
-                                      valueFrom:
-                                        description: JobEnvValueRef selects one required
-                                          existing Secret or ConfigMap key.
-                                        properties:
-                                          configMapKeyRef:
-                                            description: JobKeyRef identifies a key
-                                              in an existing object in the Job namespace.
-                                            properties:
-                                              key:
-                                                minLength: 1
-                                                type: string
-                                              name:
-                                                minLength: 1
-                                                type: string
-                                            required:
-                                            - key
-                                            - name
-                                            type: object
-                                          secretKeyRef:
-                                            description: JobKeyRef identifies a key
-                                              in an existing object in the Job namespace.
-                                            properties:
-                                              key:
-                                                minLength: 1
-                                                type: string
-                                              name:
-                                                minLength: 1
-                                                type: string
-                                            required:
-                                            - key
-                                            - name
-                                            type: object
-                                        type: object
-                                        x-kubernetes-validations:
-                                        - message: exactly one value source must be
-                                            set
-                                          rule: '(has(self.secretKeyRef) ? 1 : 0)
-                                            + (has(self.configMapKeyRef) ? 1 : 0)
-                                            == 1'
-                                    required:
-                                    - name
-                                    type: object
-                                    x-kubernetes-validations:
-                                    - message: a reference cannot be used with a non-empty
-                                        literal value
-                                      rule: '!has(self.valueFrom) || !has(self.value)
-                                        || size(self.value) == 0'
-                                  maxItems: 1024
-                                  type: array
+                                  description: |-
+                                    env accepts a map of string literals or a list of Kubernetes-style
+                                    entries for ordered values and Secret or ConfigMap key references.
+                                  x-kubernetes-preserve-unknown-fields: true
                                 fileMounts:
                                   description: fileMounts mounts Secrets, ConfigMaps,
                                     or existing persistent claims in the Job's namespace.
@@ -1879,6 +1635,7 @@ spec:
                                   x-kubernetes-list-type: map
                                 image:
                                   description: image is the container image to use.
+                                  minLength: 1
                                   type: string
                                 maxRetries:
                                   description: maxRetries maps to Job backoffLimit.
@@ -1901,6 +1658,11 @@ spec:
                                   format: int64
                                   minimum: 1
                                   type: integer
+                                runbookConfigMap:
+                                  description: runbookConfigMap supplies sites.json
+                                    and other inputs in the Job namespace.
+                                  minLength: 1
+                                  type: string
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -1909,14 +1671,24 @@ spec:
                                   description: serviceAccountName is the service account
                                     for the Job pod.
                                   type: string
+                                template:
+                                  description: template selects a built-in Job from
+                                    the controller's configured helpers image.
+                                  enum:
+                                  - postgres/handoff
+                                  - postgres/verify
+                                  - pxc/handoff
+                                  - pxc/verify
+                                  type: string
                                 workingDir:
                                   description: workingDir is an absolute directory
                                     in the container.
                                   pattern: ^/
                                   type: string
-                              required:
-                              - image
                               type: object
+                              x-kubernetes-validations:
+                              - message: provide exactly one Job template or image
+                                rule: has(self.template) != has(self.image)
                             maxRetries:
                               description: maxRetries overrides the default number
                                 of transient-error retries for this action. Defaults
@@ -2142,6 +1914,11 @@ spec:
                             job:
                               description: job defines a Kubernetes Job action.
                               properties:
+                                accessSecret:
+                                  description: accessSecret supplies the peer kubeconfig
+                                    and credentials in the Job namespace.
+                                  minLength: 1
+                                  type: string
                                 activeDeadlineSeconds:
                                   description: activeDeadlineSeconds is the Job timeout.
                                     Defaults to 300.
@@ -2164,65 +1941,10 @@ spec:
                                     type: string
                                   type: array
                                 env:
-                                  description: env defines environment variables for
-                                    the Job container.
-                                  items:
-                                    description: EnvVar supplies a literal value or
-                                      a reference to a value in the Job namespace.
-                                    properties:
-                                      name:
-                                        type: string
-                                      value:
-                                        type: string
-                                      valueFrom:
-                                        description: JobEnvValueRef selects one required
-                                          existing Secret or ConfigMap key.
-                                        properties:
-                                          configMapKeyRef:
-                                            description: JobKeyRef identifies a key
-                                              in an existing object in the Job namespace.
-                                            properties:
-                                              key:
-                                                minLength: 1
-                                                type: string
-                                              name:
-                                                minLength: 1
-                                                type: string
-                                            required:
-                                            - key
-                                            - name
-                                            type: object
-                                          secretKeyRef:
-                                            description: JobKeyRef identifies a key
-                                              in an existing object in the Job namespace.
-                                            properties:
-                                              key:
-                                                minLength: 1
-                                                type: string
-                                              name:
-                                                minLength: 1
-                                                type: string
-                                            required:
-                                            - key
-                                            - name
-                                            type: object
-                                        type: object
-                                        x-kubernetes-validations:
-                                        - message: exactly one value source must be
-                                            set
-                                          rule: '(has(self.secretKeyRef) ? 1 : 0)
-                                            + (has(self.configMapKeyRef) ? 1 : 0)
-                                            == 1'
-                                    required:
-                                    - name
-                                    type: object
-                                    x-kubernetes-validations:
-                                    - message: a reference cannot be used with a non-empty
-                                        literal value
-                                      rule: '!has(self.valueFrom) || !has(self.value)
-                                        || size(self.value) == 0'
-                                  maxItems: 1024
-                                  type: array
+                                  description: |-
+                                    env accepts a map of string literals or a list of Kubernetes-style
+                                    entries for ordered values and Secret or ConfigMap key references.
+                                  x-kubernetes-preserve-unknown-fields: true
                                 fileMounts:
                                   description: fileMounts mounts Secrets, ConfigMaps,
                                     or existing persistent claims in the Job's namespace.
@@ -2316,6 +2038,7 @@ spec:
                                   x-kubernetes-list-type: map
                                 image:
                                   description: image is the container image to use.
+                                  minLength: 1
                                   type: string
                                 maxRetries:
                                   description: maxRetries maps to Job backoffLimit.
@@ -2338,6 +2061,11 @@ spec:
                                   format: int64
                                   minimum: 1
                                   type: integer
+                                runbookConfigMap:
+                                  description: runbookConfigMap supplies sites.json
+                                    and other inputs in the Job namespace.
+                                  minLength: 1
+                                  type: string
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -2346,14 +2074,24 @@ spec:
                                   description: serviceAccountName is the service account
                                     for the Job pod.
                                   type: string
+                                template:
+                                  description: template selects a built-in Job from
+                                    the controller's configured helpers image.
+                                  enum:
+                                  - postgres/handoff
+                                  - postgres/verify
+                                  - pxc/handoff
+                                  - pxc/verify
+                                  type: string
                                 workingDir:
                                   description: workingDir is an absolute directory
                                     in the container.
                                   pattern: ^/
                                   type: string
-                              required:
-                              - image
                               type: object
+                              x-kubernetes-validations:
+                              - message: provide exactly one Job template or image
+                                rule: has(self.template) != has(self.image)
                             maxRetries:
                               description: maxRetries overrides the default number
                                 of transient-error retries for this action. Defaults
@@ -2571,6 +2309,11 @@ spec:
                             job:
                               description: job defines a Kubernetes Job action.
                               properties:
+                                accessSecret:
+                                  description: accessSecret supplies the peer kubeconfig
+                                    and credentials in the Job namespace.
+                                  minLength: 1
+                                  type: string
                                 activeDeadlineSeconds:
                                   description: activeDeadlineSeconds is the Job timeout.
                                     Defaults to 300.
@@ -2593,65 +2336,10 @@ spec:
                                     type: string
                                   type: array
                                 env:
-                                  description: env defines environment variables for
-                                    the Job container.
-                                  items:
-                                    description: EnvVar supplies a literal value or
-                                      a reference to a value in the Job namespace.
-                                    properties:
-                                      name:
-                                        type: string
-                                      value:
-                                        type: string
-                                      valueFrom:
-                                        description: JobEnvValueRef selects one required
-                                          existing Secret or ConfigMap key.
-                                        properties:
-                                          configMapKeyRef:
-                                            description: JobKeyRef identifies a key
-                                              in an existing object in the Job namespace.
-                                            properties:
-                                              key:
-                                                minLength: 1
-                                                type: string
-                                              name:
-                                                minLength: 1
-                                                type: string
-                                            required:
-                                            - key
-                                            - name
-                                            type: object
-                                          secretKeyRef:
-                                            description: JobKeyRef identifies a key
-                                              in an existing object in the Job namespace.
-                                            properties:
-                                              key:
-                                                minLength: 1
-                                                type: string
-                                              name:
-                                                minLength: 1
-                                                type: string
-                                            required:
-                                            - key
-                                            - name
-                                            type: object
-                                        type: object
-                                        x-kubernetes-validations:
-                                        - message: exactly one value source must be
-                                            set
-                                          rule: '(has(self.secretKeyRef) ? 1 : 0)
-                                            + (has(self.configMapKeyRef) ? 1 : 0)
-                                            == 1'
-                                    required:
-                                    - name
-                                    type: object
-                                    x-kubernetes-validations:
-                                    - message: a reference cannot be used with a non-empty
-                                        literal value
-                                      rule: '!has(self.valueFrom) || !has(self.value)
-                                        || size(self.value) == 0'
-                                  maxItems: 1024
-                                  type: array
+                                  description: |-
+                                    env accepts a map of string literals or a list of Kubernetes-style
+                                    entries for ordered values and Secret or ConfigMap key references.
+                                  x-kubernetes-preserve-unknown-fields: true
                                 fileMounts:
                                   description: fileMounts mounts Secrets, ConfigMaps,
                                     or existing persistent claims in the Job's namespace.
@@ -2745,6 +2433,7 @@ spec:
                                   x-kubernetes-list-type: map
                                 image:
                                   description: image is the container image to use.
+                                  minLength: 1
                                   type: string
                                 maxRetries:
                                   description: maxRetries maps to Job backoffLimit.
@@ -2767,6 +2456,11 @@ spec:
                                   format: int64
                                   minimum: 1
                                   type: integer
+                                runbookConfigMap:
+                                  description: runbookConfigMap supplies sites.json
+                                    and other inputs in the Job namespace.
+                                  minLength: 1
+                                  type: string
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -2775,14 +2469,24 @@ spec:
                                   description: serviceAccountName is the service account
                                     for the Job pod.
                                   type: string
+                                template:
+                                  description: template selects a built-in Job from
+                                    the controller's configured helpers image.
+                                  enum:
+                                  - postgres/handoff
+                                  - postgres/verify
+                                  - pxc/handoff
+                                  - pxc/verify
+                                  type: string
                                 workingDir:
                                   description: workingDir is an absolute directory
                                     in the container.
                                   pattern: ^/
                                   type: string
-                              required:
-                              - image
                               type: object
+                              x-kubernetes-validations:
+                              - message: provide exactly one Job template or image
+                                rule: has(self.template) != has(self.image)
                             maxRetries:
                               description: maxRetries overrides the default number
                                 of transient-error retries for this action. Defaults
@@ -3094,6 +2798,11 @@ spec:
                             job:
                               description: job defines a Kubernetes Job action.
                               properties:
+                                accessSecret:
+                                  description: accessSecret supplies the peer kubeconfig
+                                    and credentials in the Job namespace.
+                                  minLength: 1
+                                  type: string
                                 activeDeadlineSeconds:
                                   description: activeDeadlineSeconds is the Job timeout.
                                     Defaults to 300.
@@ -3116,65 +2825,10 @@ spec:
                                     type: string
                                   type: array
                                 env:
-                                  description: env defines environment variables for
-                                    the Job container.
-                                  items:
-                                    description: EnvVar supplies a literal value or
-                                      a reference to a value in the Job namespace.
-                                    properties:
-                                      name:
-                                        type: string
-                                      value:
-                                        type: string
-                                      valueFrom:
-                                        description: JobEnvValueRef selects one required
-                                          existing Secret or ConfigMap key.
-                                        properties:
-                                          configMapKeyRef:
-                                            description: JobKeyRef identifies a key
-                                              in an existing object in the Job namespace.
-                                            properties:
-                                              key:
-                                                minLength: 1
-                                                type: string
-                                              name:
-                                                minLength: 1
-                                                type: string
-                                            required:
-                                            - key
-                                            - name
-                                            type: object
-                                          secretKeyRef:
-                                            description: JobKeyRef identifies a key
-                                              in an existing object in the Job namespace.
-                                            properties:
-                                              key:
-                                                minLength: 1
-                                                type: string
-                                              name:
-                                                minLength: 1
-                                                type: string
-                                            required:
-                                            - key
-                                            - name
-                                            type: object
-                                        type: object
-                                        x-kubernetes-validations:
-                                        - message: exactly one value source must be
-                                            set
-                                          rule: '(has(self.secretKeyRef) ? 1 : 0)
-                                            + (has(self.configMapKeyRef) ? 1 : 0)
-                                            == 1'
-                                    required:
-                                    - name
-                                    type: object
-                                    x-kubernetes-validations:
-                                    - message: a reference cannot be used with a non-empty
-                                        literal value
-                                      rule: '!has(self.valueFrom) || !has(self.value)
-                                        || size(self.value) == 0'
-                                  maxItems: 1024
-                                  type: array
+                                  description: |-
+                                    env accepts a map of string literals or a list of Kubernetes-style
+                                    entries for ordered values and Secret or ConfigMap key references.
+                                  x-kubernetes-preserve-unknown-fields: true
                                 fileMounts:
                                   description: fileMounts mounts Secrets, ConfigMaps,
                                     or existing persistent claims in the Job's namespace.
@@ -3268,6 +2922,7 @@ spec:
                                   x-kubernetes-list-type: map
                                 image:
                                   description: image is the container image to use.
+                                  minLength: 1
                                   type: string
                                 maxRetries:
                                   description: maxRetries maps to Job backoffLimit.
@@ -3290,6 +2945,11 @@ spec:
                                   format: int64
                                   minimum: 1
                                   type: integer
+                                runbookConfigMap:
+                                  description: runbookConfigMap supplies sites.json
+                                    and other inputs in the Job namespace.
+                                  minLength: 1
+                                  type: string
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -3298,14 +2958,24 @@ spec:
                                   description: serviceAccountName is the service account
                                     for the Job pod.
                                   type: string
+                                template:
+                                  description: template selects a built-in Job from
+                                    the controller's configured helpers image.
+                                  enum:
+                                  - postgres/handoff
+                                  - postgres/verify
+                                  - pxc/handoff
+                                  - pxc/verify
+                                  type: string
                                 workingDir:
                                   description: workingDir is an absolute directory
                                     in the container.
                                   pattern: ^/
                                   type: string
-                              required:
-                              - image
                               type: object
+                              x-kubernetes-validations:
+                              - message: provide exactly one Job template or image
+                                rule: has(self.template) != has(self.image)
                             maxRetries:
                               description: maxRetries overrides the default number
                                 of transient-error retries for this action. Defaults
@@ -3523,6 +3193,11 @@ spec:
                             job:
                               description: job defines a Kubernetes Job action.
                               properties:
+                                accessSecret:
+                                  description: accessSecret supplies the peer kubeconfig
+                                    and credentials in the Job namespace.
+                                  minLength: 1
+                                  type: string
                                 activeDeadlineSeconds:
                                   description: activeDeadlineSeconds is the Job timeout.
                                     Defaults to 300.
@@ -3545,65 +3220,10 @@ spec:
                                     type: string
                                   type: array
                                 env:
-                                  description: env defines environment variables for
-                                    the Job container.
-                                  items:
-                                    description: EnvVar supplies a literal value or
-                                      a reference to a value in the Job namespace.
-                                    properties:
-                                      name:
-                                        type: string
-                                      value:
-                                        type: string
-                                      valueFrom:
-                                        description: JobEnvValueRef selects one required
-                                          existing Secret or ConfigMap key.
-                                        properties:
-                                          configMapKeyRef:
-                                            description: JobKeyRef identifies a key
-                                              in an existing object in the Job namespace.
-                                            properties:
-                                              key:
-                                                minLength: 1
-                                                type: string
-                                              name:
-                                                minLength: 1
-                                                type: string
-                                            required:
-                                            - key
-                                            - name
-                                            type: object
-                                          secretKeyRef:
-                                            description: JobKeyRef identifies a key
-                                              in an existing object in the Job namespace.
-                                            properties:
-                                              key:
-                                                minLength: 1
-                                                type: string
-                                              name:
-                                                minLength: 1
-                                                type: string
-                                            required:
-                                            - key
-                                            - name
-                                            type: object
-                                        type: object
-                                        x-kubernetes-validations:
-                                        - message: exactly one value source must be
-                                            set
-                                          rule: '(has(self.secretKeyRef) ? 1 : 0)
-                                            + (has(self.configMapKeyRef) ? 1 : 0)
-                                            == 1'
-                                    required:
-                                    - name
-                                    type: object
-                                    x-kubernetes-validations:
-                                    - message: a reference cannot be used with a non-empty
-                                        literal value
-                                      rule: '!has(self.valueFrom) || !has(self.value)
-                                        || size(self.value) == 0'
-                                  maxItems: 1024
-                                  type: array
+                                  description: |-
+                                    env accepts a map of string literals or a list of Kubernetes-style
+                                    entries for ordered values and Secret or ConfigMap key references.
+                                  x-kubernetes-preserve-unknown-fields: true
                                 fileMounts:
                                   description: fileMounts mounts Secrets, ConfigMaps,
                                     or existing persistent claims in the Job's namespace.
@@ -3697,6 +3317,7 @@ spec:
                                   x-kubernetes-list-type: map
                                 image:
                                   description: image is the container image to use.
+                                  minLength: 1
                                   type: string
                                 maxRetries:
                                   description: maxRetries maps to Job backoffLimit.
@@ -3719,6 +3340,11 @@ spec:
                                   format: int64
                                   minimum: 1
                                   type: integer
+                                runbookConfigMap:
+                                  description: runbookConfigMap supplies sites.json
+                                    and other inputs in the Job namespace.
+                                  minLength: 1
+                                  type: string
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -3727,14 +3353,24 @@ spec:
                                   description: serviceAccountName is the service account
                                     for the Job pod.
                                   type: string
+                                template:
+                                  description: template selects a built-in Job from
+                                    the controller's configured helpers image.
+                                  enum:
+                                  - postgres/handoff
+                                  - postgres/verify
+                                  - pxc/handoff
+                                  - pxc/verify
+                                  type: string
                                 workingDir:
                                   description: workingDir is an absolute directory
                                     in the container.
                                   pattern: ^/
                                   type: string
-                              required:
-                              - image
                               type: object
+                              x-kubernetes-validations:
+                              - message: provide exactly one Job template or image
+                                rule: has(self.template) != has(self.image)
                             maxRetries:
                               description: maxRetries overrides the default number
                                 of transient-error retries for this action. Defaults
@@ -3960,6 +3596,11 @@ spec:
                             job:
                               description: job defines a Kubernetes Job action.
                               properties:
+                                accessSecret:
+                                  description: accessSecret supplies the peer kubeconfig
+                                    and credentials in the Job namespace.
+                                  minLength: 1
+                                  type: string
                                 activeDeadlineSeconds:
                                   description: activeDeadlineSeconds is the Job timeout.
                                     Defaults to 300.
@@ -3982,65 +3623,10 @@ spec:
                                     type: string
                                   type: array
                                 env:
-                                  description: env defines environment variables for
-                                    the Job container.
-                                  items:
-                                    description: EnvVar supplies a literal value or
-                                      a reference to a value in the Job namespace.
-                                    properties:
-                                      name:
-                                        type: string
-                                      value:
-                                        type: string
-                                      valueFrom:
-                                        description: JobEnvValueRef selects one required
-                                          existing Secret or ConfigMap key.
-                                        properties:
-                                          configMapKeyRef:
-                                            description: JobKeyRef identifies a key
-                                              in an existing object in the Job namespace.
-                                            properties:
-                                              key:
-                                                minLength: 1
-                                                type: string
-                                              name:
-                                                minLength: 1
-                                                type: string
-                                            required:
-                                            - key
-                                            - name
-                                            type: object
-                                          secretKeyRef:
-                                            description: JobKeyRef identifies a key
-                                              in an existing object in the Job namespace.
-                                            properties:
-                                              key:
-                                                minLength: 1
-                                                type: string
-                                              name:
-                                                minLength: 1
-                                                type: string
-                                            required:
-                                            - key
-                                            - name
-                                            type: object
-                                        type: object
-                                        x-kubernetes-validations:
-                                        - message: exactly one value source must be
-                                            set
-                                          rule: '(has(self.secretKeyRef) ? 1 : 0)
-                                            + (has(self.configMapKeyRef) ? 1 : 0)
-                                            == 1'
-                                    required:
-                                    - name
-                                    type: object
-                                    x-kubernetes-validations:
-                                    - message: a reference cannot be used with a non-empty
-                                        literal value
-                                      rule: '!has(self.valueFrom) || !has(self.value)
-                                        || size(self.value) == 0'
-                                  maxItems: 1024
-                                  type: array
+                                  description: |-
+                                    env accepts a map of string literals or a list of Kubernetes-style
+                                    entries for ordered values and Secret or ConfigMap key references.
+                                  x-kubernetes-preserve-unknown-fields: true
                                 fileMounts:
                                   description: fileMounts mounts Secrets, ConfigMaps,
                                     or existing persistent claims in the Job's namespace.
@@ -4134,6 +3720,7 @@ spec:
                                   x-kubernetes-list-type: map
                                 image:
                                   description: image is the container image to use.
+                                  minLength: 1
                                   type: string
                                 maxRetries:
                                   description: maxRetries maps to Job backoffLimit.
@@ -4156,6 +3743,11 @@ spec:
                                   format: int64
                                   minimum: 1
                                   type: integer
+                                runbookConfigMap:
+                                  description: runbookConfigMap supplies sites.json
+                                    and other inputs in the Job namespace.
+                                  minLength: 1
+                                  type: string
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -4164,14 +3756,24 @@ spec:
                                   description: serviceAccountName is the service account
                                     for the Job pod.
                                   type: string
+                                template:
+                                  description: template selects a built-in Job from
+                                    the controller's configured helpers image.
+                                  enum:
+                                  - postgres/handoff
+                                  - postgres/verify
+                                  - pxc/handoff
+                                  - pxc/verify
+                                  type: string
                                 workingDir:
                                   description: workingDir is an absolute directory
                                     in the container.
                                   pattern: ^/
                                   type: string
-                              required:
-                              - image
                               type: object
+                              x-kubernetes-validations:
+                              - message: provide exactly one Job template or image
+                                rule: has(self.template) != has(self.image)
                             maxRetries:
                               description: maxRetries overrides the default number
                                 of transient-error retries for this action. Defaults
@@ -4389,6 +3991,11 @@ spec:
                             job:
                               description: job defines a Kubernetes Job action.
                               properties:
+                                accessSecret:
+                                  description: accessSecret supplies the peer kubeconfig
+                                    and credentials in the Job namespace.
+                                  minLength: 1
+                                  type: string
                                 activeDeadlineSeconds:
                                   description: activeDeadlineSeconds is the Job timeout.
                                     Defaults to 300.
@@ -4411,65 +4018,10 @@ spec:
                                     type: string
                                   type: array
                                 env:
-                                  description: env defines environment variables for
-                                    the Job container.
-                                  items:
-                                    description: EnvVar supplies a literal value or
-                                      a reference to a value in the Job namespace.
-                                    properties:
-                                      name:
-                                        type: string
-                                      value:
-                                        type: string
-                                      valueFrom:
-                                        description: JobEnvValueRef selects one required
-                                          existing Secret or ConfigMap key.
-                                        properties:
-                                          configMapKeyRef:
-                                            description: JobKeyRef identifies a key
-                                              in an existing object in the Job namespace.
-                                            properties:
-                                              key:
-                                                minLength: 1
-                                                type: string
-                                              name:
-                                                minLength: 1
-                                                type: string
-                                            required:
-                                            - key
-                                            - name
-                                            type: object
-                                          secretKeyRef:
-                                            description: JobKeyRef identifies a key
-                                              in an existing object in the Job namespace.
-                                            properties:
-                                              key:
-                                                minLength: 1
-                                                type: string
-                                              name:
-                                                minLength: 1
-                                                type: string
-                                            required:
-                                            - key
-                                            - name
-                                            type: object
-                                        type: object
-                                        x-kubernetes-validations:
-                                        - message: exactly one value source must be
-                                            set
-                                          rule: '(has(self.secretKeyRef) ? 1 : 0)
-                                            + (has(self.configMapKeyRef) ? 1 : 0)
-                                            == 1'
-                                    required:
-                                    - name
-                                    type: object
-                                    x-kubernetes-validations:
-                                    - message: a reference cannot be used with a non-empty
-                                        literal value
-                                      rule: '!has(self.valueFrom) || !has(self.value)
-                                        || size(self.value) == 0'
-                                  maxItems: 1024
-                                  type: array
+                                  description: |-
+                                    env accepts a map of string literals or a list of Kubernetes-style
+                                    entries for ordered values and Secret or ConfigMap key references.
+                                  x-kubernetes-preserve-unknown-fields: true
                                 fileMounts:
                                   description: fileMounts mounts Secrets, ConfigMaps,
                                     or existing persistent claims in the Job's namespace.
@@ -4563,6 +4115,7 @@ spec:
                                   x-kubernetes-list-type: map
                                 image:
                                   description: image is the container image to use.
+                                  minLength: 1
                                   type: string
                                 maxRetries:
                                   description: maxRetries maps to Job backoffLimit.
@@ -4585,6 +4138,11 @@ spec:
                                   format: int64
                                   minimum: 1
                                   type: integer
+                                runbookConfigMap:
+                                  description: runbookConfigMap supplies sites.json
+                                    and other inputs in the Job namespace.
+                                  minLength: 1
+                                  type: string
                                 script:
                                   description: script wraps the provided script in
                                     /bin/sh -c.
@@ -4593,14 +4151,24 @@ spec:
                                   description: serviceAccountName is the service account
                                     for the Job pod.
                                   type: string
+                                template:
+                                  description: template selects a built-in Job from
+                                    the controller's configured helpers image.
+                                  enum:
+                                  - postgres/handoff
+                                  - postgres/verify
+                                  - pxc/handoff
+                                  - pxc/verify
+                                  type: string
                                 workingDir:
                                   description: workingDir is an absolute directory
                                     in the container.
                                   pattern: ^/
                                   type: string
-                              required:
-                              - image
                               type: object
+                              x-kubernetes-validations:
+                              - message: provide exactly one Job template or image
+                                rule: has(self.template) != has(self.image)
                             maxRetries:
                               description: maxRetries overrides the default number
                                 of transient-error retries for this action. Defaults
