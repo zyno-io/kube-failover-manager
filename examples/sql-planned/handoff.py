@@ -15,6 +15,8 @@ from uuid import uuid4
 NS = "db"
 IDENTIFIER = re.compile(r"[a-z][a-z0-9_]*")
 GTID = re.compile(r"[A-Za-z0-9:,_-]+")
+PG_CHECKPOINT_ANNOTATION = "kfm.zyno.io/postgres-handoff-checkpoint"
+PG_API_LOSS_ARMED_ANNOTATION = "kfm.zyno.io/postgres-api-loss-armed"
 
 
 def require(ok, reason):
@@ -54,8 +56,8 @@ class Site:
         ]
         self.kubectl("patch", kind, metadata["name"], "--type=json", "-p", json.dumps(patch))
 
-    def check_identity(self):
-        namespace = self.get("namespace", NS)
+    def check_identity(self, timeout=30):
+        namespace = json.loads(self.kubectl("get", "namespace", NS, "-o", "json", timeout=timeout))
         require(namespace["metadata"]["uid"] == self.config["namespaceUID"],
                 f"{self.key} kubeconfig does not identify the expected database namespace")
 
@@ -250,7 +252,7 @@ def pg_preflight(source, standby):
     return a, b, aid, bid
 
 
-def pg_handoff(source, standby):
+def pg_prepare(source, standby):
     a, b, aid, bid = pg_preflight(source, standby)
     pg_drain(source, standby, a["metadata"]["name"])
     a, _, source_state = pg_role(source)
@@ -260,42 +262,154 @@ def pg_handoff(source, standby):
     pg_query(source, a["status"]["currentPrimary"], "SELECT pg_switch_wal()")
     wait_for(lambda: lsn_number(pg_role(standby)[2]["position"]) >= committed,
              "target did not reach the final flushed WAL position")
+    return {
+        "sourceUID": a["metadata"]["uid"],
+        "targetUID": b["metadata"]["uid"],
+        "source": aid,
+        "target": bid,
+        "system": source_state["system"],
+        "timeline": source_state["timeline"],
+        "position": source_state["position"],
+        "previousToken": a["status"].get("demotionToken"),
+    }
 
-    old_token = a["status"].get("demotionToken")
-    role = dict(a["spec"]["replica"], primary=bid, source=bid)
-    role.pop("promotionToken", None)
-    source.publish_role("postgres", role)
+
+def pg_demote(source, checkpoint):
+    aid, bid = checkpoint["source"], checkpoint["target"]
+    live = source.owner("postgres")
+    require(live["metadata"]["uid"] == checkpoint["sourceUID"], "source CNPG cluster was replaced")
+    replica = live["spec"]["replica"]
+    if replica["primary"] == aid:
+        require(replica["source"] == bid, "source replication topology changed")
+        role = dict(replica, primary=bid, source=bid)
+        role.pop("promotionToken", None)
+        source.publish_role("postgres", role)
+    else:
+        require(replica["primary"] == replica["source"] == bid, "source replication topology changed")
 
     def fresh_token():
         live = source.owner("postgres")
-        require(live["metadata"]["uid"] == a["metadata"]["uid"], "source CNPG cluster was replaced")
+        require(live["metadata"]["uid"] == checkpoint["sourceUID"], "source CNPG cluster was replaced")
+        replica = live["spec"]["replica"]
+        require(replica["source"] == bid and replica["primary"] in (aid, bid),
+                "source replication topology changed")
         token = live["status"].get("demotionToken")
-        if live["spec"]["replica"]["primary"] == bid and token and token != old_token:
+        if replica["primary"] == bid and token and token != checkpoint["previousToken"]:
             return token
         return None
 
-    token = wait_for(fresh_token, "no fresh CNPG demotion token")
+    return wait_for(fresh_token, "no fresh CNPG demotion token")
+
+
+def pg_validate_token(checkpoint, token):
     decoded = json.loads(base64.b64decode(token, validate=True))
-    require(str(decoded["databaseSystemIdentifier"]) == source_state["system"],
+    require(str(decoded["databaseSystemIdentifier"]) == checkpoint["system"],
             "demotion token has another system ID")
-    require(int(decoded["latestCheckpointTimelineID"]) == source_state["timeline"],
+    require(int(decoded["latestCheckpointTimelineID"]) == checkpoint["timeline"],
             "demotion token does not match the source timeline")
-    require(lsn_number(decoded["latestCheckpointREDOLocation"]) >= committed,
+    require(lsn_number(decoded["latestCheckpointREDOLocation"]) >= lsn_number(checkpoint["position"]),
             "demotion token predates the drained writer")
+
+
+def pg_promote(standby, checkpoint, token):
+    aid, bid = checkpoint["source"], checkpoint["target"]
     live = standby.owner("postgres")
-    require(live["metadata"]["uid"] == b["metadata"]["uid"] and live["spec"]["replica"]["primary"] == aid,
+    role = live["spec"]["replica"]
+    require(live["metadata"]["uid"] == checkpoint["targetUID"] and role["source"] == aid,
             "target changed after preflight")
-    standby.publish_role("postgres", dict(live["spec"]["replica"], primary=bid, promotionToken=token))
+    if role["primary"] == aid:
+        standby.publish_role("postgres", dict(role, primary=bid, promotionToken=token))
+    else:
+        require(role["primary"] == bid and role.get("promotionToken") == token,
+                "target promotion does not match this handoff")
 
     def primary_ready():
         obj, _, state = pg_role(standby)
-        require(obj["metadata"]["uid"] == b["metadata"]["uid"], "target CNPG cluster was replaced")
+        require(obj["metadata"]["uid"] == checkpoint["targetUID"], "target CNPG cluster was replaced")
         return (not state["recovery"] and obj["spec"]["replica"]["promotionToken"] == token
-                and state["timeline"] > source_state["timeline"])
+                and state["system"] == checkpoint["system"] and state["timeline"] > checkpoint["timeline"])
 
     wait_for(primary_ready, "target did not promote using the fresh demotion token")
+
+
+def pg_handoff(source, standby):
+    checkpoint = pg_prepare(source, standby)
+    token = pg_demote(source, checkpoint)
+    pg_validate_token(checkpoint, token)
+    pg_promote(standby, checkpoint, token)
     wait_for(lambda: pg_role(source)[2]["recovery"], "former primary did not demote")
     print("PostgreSQL switched timelines after the verified shutdown checkpoint")
+
+
+def pg_checkpoint(site):
+    values = site.values("postgres")
+    annotations = values["metadata"]["annotations"]
+    raw = annotations.get(PG_CHECKPOINT_ANNOTATION)
+    return (json.loads(raw) if raw else None), values
+
+
+def pg_save_checkpoint(site, checkpoint, previous):
+    current, values = pg_checkpoint(site)
+    require(current == previous, "PostgreSQL handoff checkpoint changed")
+    key = PG_CHECKPOINT_ANNOTATION.replace("/", "~1")
+    site.change("configmap", values, f"/metadata/annotations/{key}", json.dumps(checkpoint))
+
+
+def pg_source_api_lost(source):
+    try:
+        source.check_identity(timeout=4)
+    except subprocess.TimeoutExpired:
+        return True
+    return False
+
+
+def pg_rehearsal_armed(source, standby, record):
+    current, values = pg_checkpoint(standby)
+    require(current == record, "PostgreSQL handoff checkpoint changed")
+    return (values["metadata"]["annotations"].get(PG_API_LOSS_ARMED_ANNOTATION) == record["operation"]
+            and pg_source_api_lost(source))
+
+
+def pg_rehearse_api_loss(source, standby, operation):
+    require((source.key, standby.key) == ("pri", "fo") and operation,
+            "the source API loss rehearsal requires a planned failover operation")
+    standby.check_identity()
+    record, _ = pg_checkpoint(standby)
+    if record is None or record["operation"] != operation:
+        require(record is None or record.get("complete"), "another PostgreSQL rehearsal is pending")
+        source.check_identity()
+        pg_preflight(source, standby)
+        for site, peer in ((standby, source), (source, standby)):
+            site.set_gate("postgres", "closed")
+            wait_for(lambda: verify_admission(site, peer, "postgres", "closed"), "client gate did not close")
+        prepared = dict(pg_prepare(source, standby), operation=operation)
+        pg_save_checkpoint(standby, prepared, record)
+        record = prepared
+
+    token = record.get("token")
+    if token is None:
+        source.check_identity()
+        token = pg_demote(source, record)
+        pg_validate_token(record, token)
+        demoted = dict(record, token=token)
+        pg_save_checkpoint(standby, demoted, record)
+        record = demoted
+
+    pg_validate_token(record, token)
+    if not record.get("sourceAPIUnreachable"):
+        print("CNPG source demoted and checkpoint saved. Waiting for the source Kubernetes API to time out.")
+        wait_for(lambda: pg_rehearsal_armed(source, standby, record), "source API fault was not armed and observed")
+        isolated = dict(record, sourceAPIUnreachable=True)
+        pg_save_checkpoint(standby, isolated, record)
+        record = isolated
+        print("Source Kubernetes API timed out from the handoff Job.")
+
+    pg_promote(standby, record, token)
+    if not record.get("complete"):
+        print("Standby is writable on the new timeline. Waiting for the source Kubernetes API to recover.")
+        wait_for(lambda: pg_role(source)[2]["recovery"], "former primary did not return in recovery")
+        pg_save_checkpoint(standby, dict(record, complete=True), record)
+    print("PostgreSQL coordinated source API loss rehearsal completed.")
 
 
 def pxc_query(site, instance, sql):
@@ -538,6 +652,9 @@ def main():
 
 
 def run_handoff(engine, phase, source, target):
+    if engine == "postgres" and phase == "handoff" and os.environ.get("PG_REHEARSE_API_LOSS") == "true":
+        pg_rehearse_api_loss(source, target, os.environ.get("KFM_OPERATION_TOKEN"))
+        return
     for site in (source, target):
         site.check_identity()
         site.values(engine)

@@ -676,6 +676,12 @@ func (r *FailoverServiceReconciler) runAction(
 		if transition.Operation != nil && transition.Operation.Mode == failoverv1alpha1.OperationModeEmergency {
 			actionCtx = action.ContextWithJobEnvironment(actionCtx, emergencyJobEnvironment(transition))
 			actionCtx = action.ContextWithJobOwnerVerification(actionCtx)
+		} else if transition.Operation != nil && currentAction.Job != nil &&
+			currentAction.Job.Template == "postgres/handoff" {
+			actionCtx = action.ContextWithJobEnvironment(actionCtx, []failoverv1alpha1.EnvVar{
+				{Name: operationTokenEnv, Value: transition.Operation.Token},
+			})
+			actionCtx = action.ContextWithJobOwnerVerification(actionCtx)
 		}
 		if currentAction.Job != nil && result.JobCluster != "" && result.JobCluster != currentAction.Job.Cluster {
 			err = fmt.Errorf("job placement changed from %s to %s while running", result.JobCluster, currentAction.Job.Cluster)
