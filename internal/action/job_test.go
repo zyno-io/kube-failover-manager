@@ -7,6 +7,7 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -35,7 +36,7 @@ func TestJobExecutor_MountPersistentClaims(t *testing.T) {
 			{MountPath: "/runbook", ConfigMap: &failoverv1alpha1.JobConfigMapFiles{Name: "runbook"}},
 		},
 	}
-	job := executor.buildJob("claim-test", "recovery", action, "claim-test", nil)
+	job := executor.buildJob("claim-test", "recovery", action, nil, "claim-test", nil)
 	pod := job.Spec.Template.Spec
 	if pod.SecurityContext.FSGroup == nil || *pod.SecurityContext.FSGroup != uid {
 		t.Fatalf("writable claim has no filesystem group: %+v", pod.SecurityContext)
@@ -91,7 +92,7 @@ func TestJobExecutor_Create(t *testing.T) {
 	if job.Spec.Template.Spec.Containers[0].Image != "alpine:latest" {
 		t.Errorf("unexpected image: %s", job.Spec.Template.Spec.Containers[0].Image)
 	}
-	if job.Spec.Template.Labels["kfm.zyno.io/action-job"] != "true" {
+	if job.Spec.Template.Labels["kfm.zyno.io/action-job"] != enabledLabelValue {
 		t.Fatalf("missing action log discovery label: %v", job.Spec.Template.Labels)
 	}
 }
@@ -283,12 +284,10 @@ func TestJobExecutor_ProjectsJobInputs(t *testing.T) {
 		WorkingDir:                   "/inputs/config",
 		AutomountServiceAccountToken: &automount,
 		RunAsUser:                    &uid,
-		Env: []failoverv1alpha1.EnvVar{
-			{Name: "MODE", Value: "verify"},
-			{Name: "TOKEN", ValueFrom: &failoverv1alpha1.JobEnvValueRef{
-				SecretKeyRef: &failoverv1alpha1.JobKeyRef{Name: "credential", Key: "token"},
-			}},
-		},
+		Env: jobTestEnv(`[
+			{"name":"MODE","value":"verify"},
+			{"name":"TOKEN","valueFrom":{"secretKeyRef":{"name":"credential","key":"token"}}}
+		]`),
 		FileMounts: []failoverv1alpha1.JobFileMount{
 			{MountPath: "/inputs/config", ConfigMap: &failoverv1alpha1.JobConfigMapFiles{
 				Name:  "target",
@@ -396,10 +395,7 @@ func TestJobExecutor_EnvVars(t *testing.T) {
 		Name: "env-job",
 		Job: &failoverv1alpha1.JobAction{
 			Image: "alpine",
-			Env: []failoverv1alpha1.EnvVar{
-				{Name: "FOO", Value: "bar"},
-				{Name: "BAZ", Value: "qux"},
-			},
+			Env:   jobTestEnv(`{"FOO":"bar","BAZ":"qux"}`),
 		},
 	}
 
@@ -418,11 +414,46 @@ func TestJobExecutor_EnvVars(t *testing.T) {
 	if len(envVars) != 2 {
 		t.Fatalf("expected 2 env vars, got %d", len(envVars))
 	}
-	if envVars[0].Name != "FOO" || envVars[0].Value != "bar" {
+	if envVars[0].Name != "BAZ" || envVars[0].Value != "qux" {
 		t.Errorf("unexpected env var: %+v", envVars[0])
 	}
-	if envVars[1].Name != "BAZ" || envVars[1].Value != "qux" {
+	if envVars[1].Name != "FOO" || envVars[1].Value != "bar" {
 		t.Errorf("unexpected env var: %+v", envVars[1])
+	}
+}
+
+func jobTestEnv(raw string) *apiextensionsv1.JSON {
+	return &apiextensionsv1.JSON{Raw: []byte(raw)}
+}
+
+func TestJobExecutor_BuiltInSQLVerificationUsesOperationDirection(t *testing.T) {
+	kube := fake.NewClientBuilder().WithScheme(jobScheme()).Build()
+	image := "ghcr.io/zyno-io/kube-failover-manager-helpers:release"
+	executor := &JobExecutor{Client: kube, HelpersImage: image}
+	step := &failoverv1alpha1.FailoverAction{Job: &failoverv1alpha1.JobAction{
+		Template: "postgres/verify", ServiceAccountName: "handoff", RunbookConfigMap: "sites", AccessSecret: "access",
+	}}
+	ctx := ContextWithTransitionDirection(t.Context(), "failback")
+	result, err := executor.Execute(ctx, step, "db", "planned", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var job batchv1.Job
+	if err := kube.Get(ctx, types.NamespacedName{Namespace: "db", Name: result.JobName}, &job); err != nil {
+		t.Fatal(err)
+	}
+	pod := job.Spec.Template.Spec
+	container := pod.Containers[0]
+	if container.Image != image || strings.Join(container.Command, " ") != "python3 -u /opt/kfm/handoff.py postgres verify" {
+		t.Fatal("unexpected built-in verification command")
+	}
+	if container.Env[0].Value != "fo" || container.Env[1].Value != "pri" {
+		t.Fatalf("unexpected failback environment: %+v", container.Env)
+	}
+	if pod.ServiceAccountName != "handoff" || !*pod.AutomountServiceAccountToken ||
+		pod.Volumes[0].ConfigMap.Name != "sites" || pod.Volumes[1].Secret.SecretName != "access" ||
+		*job.Spec.BackoffLimit != 1 || *job.Spec.ActiveDeadlineSeconds != 1800 {
+		t.Fatal("incorrect inputs or defaults for built-in SQL verification")
 	}
 }
 

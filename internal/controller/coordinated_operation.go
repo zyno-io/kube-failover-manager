@@ -13,9 +13,11 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	failoverv1alpha1 "github.com/zyno-io/k8s-failover-manager/api/v1alpha1"
+	"github.com/zyno-io/k8s-failover-manager/internal/action"
 )
 
 const operationAcceptedCondition = "OperationAccepted"
+const invalidProfileReason = "InvalidProfile"
 
 func (r *FailoverServiceReconciler) reconcileCoordinatedIdle(
 	ctx context.Context, fs *failoverv1alpha1.FailoverService,
@@ -128,11 +130,20 @@ func (r *FailoverServiceReconciler) ValidateOperationProfile(fs *failoverv1alpha
 			return "ModeDisabled", "No emergency workflow is configured for the requested target"
 		}
 		if err := r.validateEmergencyProfile(fs, direction); err != nil {
-			return "InvalidProfile", err.Error()
+			return invalidProfileReason, err.Error()
 		}
 	case failoverv1alpha1.OperationModePlanned:
-		if err := validateOperationHooks(r.getTransitionHooks(fs, direction), fs.Spec.ExternalPublication); err != nil {
-			return "InvalidProfile", err.Error()
+		hooks := r.getTransitionHooks(fs, direction)
+		if err := validateOperationHooks(hooks, fs.Spec.ExternalPublication); err != nil {
+			return invalidProfileReason, err.Error()
+		}
+		if usesJobTemplate(hooks) {
+			if r.ClusterRole != roleFailover {
+				return invalidProfileReason, "The SQL templates require a failover-site coordinator"
+			}
+			if r.ActionExecutor != nil && r.HelpersImage == "" {
+				return invalidProfileReason, "The coordinator requires a KFM helpers image to run built-in Job templates"
+			}
 		}
 	default:
 		return "ModeDisabled", "Unknown operation mode"
@@ -177,6 +188,11 @@ func validateOperationHooks(hooks *failoverv1alpha1.TransitionActions, externalP
 			if step.IgnoreFailure || step.WaitRemote != nil {
 				return fmt.Errorf("coordinated action %q cannot ignore failures or wait for a peer controller", step.Name)
 			}
+			if step.Job != nil {
+				if err := action.ValidateJob(step.Job); err != nil {
+					return fmt.Errorf("action %q: %w", step.Name, err)
+				}
+			}
 		}
 	}
 	if externalPublication {
@@ -193,12 +209,33 @@ func validateOperationHooks(hooks *failoverv1alpha1.TransitionActions, externalP
 	return nil
 }
 
-func operationProfileDigest(spec failoverv1alpha1.FailoverServiceSpec) (string, error) {
+func usesJobTemplate(hooks *failoverv1alpha1.TransitionActions) bool {
+	if hooks == nil {
+		return false
+	}
+	for _, steps := range [][]failoverv1alpha1.FailoverAction{hooks.PreActions, hooks.PostActions} {
+		for _, step := range steps {
+			if step.Job != nil && step.Job.Template != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (r *FailoverServiceReconciler) operationProfileDigest(
+	fs *failoverv1alpha1.FailoverService, request *failoverv1alpha1.OperationRequest,
+) (string, error) {
+	spec := fs.Spec
 	spec.Operation = nil
 	spec.EmergencyApproval = nil
 	data, err := json.Marshal(spec)
 	if err != nil {
 		return "", err
+	}
+	if request.Mode == failoverv1alpha1.OperationModePlanned && usesJobTemplate(r.getTransitionHooks(fs, operationDirection(request))) {
+		data = append(data, 0)
+		data = append(data, r.HelpersImage...)
 	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:]), nil
@@ -208,7 +245,7 @@ func (r *FailoverServiceReconciler) verifyOperationProfile(ctx context.Context, 
 	if fs.Status.Transition == nil || fs.Status.Transition.Operation == nil {
 		return true, nil
 	}
-	digest, err := operationProfileDigest(fs.Spec)
+	digest, err := r.operationProfileDigest(fs, fs.Status.Transition.Operation)
 	if err != nil {
 		return false, err
 	}

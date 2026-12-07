@@ -84,7 +84,7 @@ handoff.
 
 The default-branch image workflow publishes
 `ghcr.io/zyno-io/kube-failover-manager-helpers`. Use its digest with
-`--action-program /opt/k8s-failover-manager/handoff.py` and mount only the
+`--action-program /opt/kfm/handoff.py` and mount only the
 site inventory in the runbook ConfigMap.
 
 PXC samples standby before primary and rejects standby-only GTIDs before

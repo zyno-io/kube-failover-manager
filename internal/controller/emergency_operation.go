@@ -82,10 +82,14 @@ func (r *FailoverServiceReconciler) validateEmergencyProfile(fs *failover.Failov
 		return fmt.Errorf("emergency recovery requires local aliases at the target site")
 	}
 	for _, step := range emergencyHooks(workflow).PreActions {
-		if step.Job.Image == "" {
-			return fmt.Errorf("emergency action %s requires a Job image", step.Name)
+		if step.Job.Template != "" || step.Job.Image == "" {
+			return fmt.Errorf("emergency action %s requires an explicit recovery Job image", step.Name)
 		}
-		for _, env := range step.Job.Env {
+		envVars, err := step.Job.Environment()
+		if err != nil {
+			return fmt.Errorf("emergency action %s: %w", step.Name, err)
+		}
+		for _, env := range envVars {
 			switch env.Name {
 			case operationTokenEnv, sourceSiteEnv, targetSiteEnv, recoveryPointEnv:
 				return fmt.Errorf("emergency action %s cannot set reserved environment variable %s", step.Name, env.Name)
@@ -95,23 +99,22 @@ func (r *FailoverServiceReconciler) validateEmergencyProfile(fs *failover.Failov
 	return nil
 }
 
-func emergencyAction(step *failover.FailoverAction, transition *failover.TransitionStatus) *failover.FailoverAction {
-	step = step.DeepCopy()
+func emergencyJobEnvironment(transition *failover.TransitionStatus) []failover.EnvVar {
 	source := failover.OperationTargetPrimary
 	if transition.Operation.Target == failover.OperationTargetPrimary {
 		source = failover.OperationTargetFailover
 	}
-	step.Job.Env = append(step.Job.Env,
-		failover.EnvVar{Name: operationTokenEnv, Value: transition.Operation.Token},
-		failover.EnvVar{Name: sourceSiteEnv, Value: source},
-		failover.EnvVar{Name: targetSiteEnv, Value: transition.Operation.Target},
-	)
+	env := []failover.EnvVar{
+		{Name: operationTokenEnv, Value: transition.Operation.Token},
+		{Name: sourceSiteEnv, Value: source},
+		{Name: targetSiteEnv, Value: transition.Operation.Target},
+	}
 	if point := transition.EmergencyRecovery; point != nil && point.ApprovedAt != nil {
 		// Keep the approved position literal through Kubernetes environment expansion.
 		position := strings.ReplaceAll(point.Position, "$", "$$")
-		step.Job.Env = append(step.Job.Env, failover.EnvVar{Name: recoveryPointEnv, Value: position})
+		env = append(env, failover.EnvVar{Name: recoveryPointEnv, Value: position})
 	}
-	return step
+	return env
 }
 
 func (r *FailoverServiceReconciler) awaitEmergencyApproval(ctx context.Context, fs *failover.FailoverService) (bool, error) {

@@ -68,6 +68,7 @@ type FailoverServiceReconciler struct {
 	Scheme         *runtime.Scheme
 	ClusterRole    string
 	ClusterID      string
+	HelpersImage   string
 	ServiceManager *svcmanager.Manager
 	Syncer         RemoteSyncer
 	ConnSignaler   *connkill.Signaler
@@ -334,7 +335,7 @@ func (r *FailoverServiceReconciler) beginTransition(ctx context.Context, fs *fai
 	}
 
 	if fs.Spec.CoordinatorClusterID != "" {
-		digest, err := operationProfileDigest(fs.Spec)
+		digest, err := r.operationProfileDigest(fs, fs.Spec.Operation)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
@@ -670,7 +671,7 @@ func (r *FailoverServiceReconciler) runAction(
 		execResult, err = r.executeTCPDisconnect(actionCtx, fs, currentAction.TCPDisconnect, result, transition)
 	} else {
 		if transition.Operation != nil && transition.Operation.Mode == failoverv1alpha1.OperationModeEmergency {
-			currentAction = emergencyAction(currentAction, transition)
+			actionCtx = action.ContextWithJobEnvironment(actionCtx, emergencyJobEnvironment(transition))
 			actionCtx = action.ContextWithJobOwnerVerification(actionCtx)
 		}
 		execResult, err = r.ActionExecutor.Execute(actionCtx, currentAction, fs.Namespace, namePrefix, transition.CurrentActionIndex)
@@ -1664,10 +1665,11 @@ func NewReconcilerFromEnv(c client.Client, scheme *runtime.Scheme) (*FailoverSer
 	}
 
 	waitReadyExec := &action.WaitReadyExecutor{Client: c}
+	helpersImage := os.Getenv("KFM_HELPERS_IMAGE")
 
 	actionExecutor := &action.MultiExecutor{
 		HTTP: &action.HTTPExecutor{},
-		Job:  &action.JobExecutor{Client: c},
+		Job:  &action.JobExecutor{Client: c, HelpersImage: helpersImage},
 		Scale: &action.ScaleExecutor{
 			Client:    c,
 			WaitReady: waitReadyExec,
@@ -1680,6 +1682,7 @@ func NewReconcilerFromEnv(c client.Client, scheme *runtime.Scheme) (*FailoverSer
 		Scheme:         scheme,
 		ClusterRole:    clusterRole,
 		ClusterID:      clusterID,
+		HelpersImage:   helpersImage,
 		ServiceManager: svcMgr,
 		ActionExecutor: actionExecutor,
 	}

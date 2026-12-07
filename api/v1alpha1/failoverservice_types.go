@@ -8,6 +8,7 @@ See LICENSE file in the project root for full license text.
 package v1alpha1
 
 import (
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -111,10 +112,27 @@ type HTTPAction struct {
 }
 
 // JobAction defines a Kubernetes Job to run.
+// +kubebuilder:validation:XValidation:rule="has(self.template) ? !has(self.image) && !has(self.command) && !has(self.args) && !has(self.script) : has(self.image) && self.image != ”",message="provide a template or an explicit image and command configuration"
+// +kubebuilder:validation:XValidation:rule="has(self.template) ? has(self.runbookConfigMap) && has(self.accessSecret) && has(self.serviceAccountName) && self.serviceAccountName != ” : !has(self.runbookConfigMap) && !has(self.accessSecret)",message="SQL templates require runbookConfigMap, accessSecret and serviceAccountName"
 type JobAction struct {
+	// template selects a built-in Job from the controller's configured helpers image.
+	// +optional
+	// +kubebuilder:validation:Enum="postgres/handoff";"postgres/verify";"pxc/handoff";"pxc/verify"
+	Template string `json:"template,omitempty"`
+
+	// runbookConfigMap supplies sites.json and other inputs in the Job namespace.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	RunbookConfigMap string `json:"runbookConfigMap,omitempty"`
+
+	// accessSecret supplies the peer kubeconfig and credentials in the Job namespace.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	AccessSecret string `json:"accessSecret,omitempty"`
+
 	// image is the container image to use.
-	// +required
-	Image string `json:"image"`
+	// +optional
+	Image string `json:"image,omitempty"`
 
 	// command overrides the container entrypoint.
 	// +optional
@@ -128,10 +146,11 @@ type JobAction struct {
 	// +optional
 	Script *string `json:"script,omitempty"`
 
-	// env defines environment variables for the Job container.
+	// env accepts a map of string literals or a list of Kubernetes-style
+	// entries for ordered values and Secret or ConfigMap key references.
 	// +optional
-	// +kubebuilder:validation:MaxItems=1024
-	Env []EnvVar `json:"env,omitempty"`
+	// +kubebuilder:pruning:PreserveUnknownFields
+	Env *apiextensionsv1.JSON `json:"env,omitempty"`
 
 	// workingDir is an absolute directory in the container.
 	// +optional

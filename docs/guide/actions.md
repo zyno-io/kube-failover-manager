@@ -52,11 +52,12 @@ Creates a Kubernetes Job to run arbitrary workloads. Ideal for database migratio
 
 | Field | Default | Description |
 |-------|---------|-------------|
-| `image` | *required* | Container image |
+| `image` | — | Container image for an explicitly configured Job |
+| `template` | — | Built-in Job template |
 | `command` | — | Command array. If both `command` and `script` are set, `script` takes precedence. |
 | `args` | `[]` | Arguments for the image entrypoint or selected command |
 | `script` | — | Shell script (wrapped in `/bin/sh -c`). Takes precedence over `command`. |
-| `env` | `[]` | Kubernetes environment variables, including `valueFrom.secretKeyRef` |
+| `env` | — | Map of string values, or an ordered list of Kubernetes environment variables with `valueFrom` support |
 | `runAsUser` | image default | Positive numeric UID for a Job in a Restricted namespace. Enables non-root execution, RuntimeDefault seccomp, no privilege escalation, and drops all capabilities. |
 | `workingDir` | image default | Absolute working directory inside the container |
 | `fileMounts` | `[]` | Secret, ConfigMap, or existing PVC mounts keyed by absolute `mountPath` |
@@ -76,6 +77,43 @@ Secret and ConfigMap references resolve in the Job's namespace. Set `items`
 to select keys and their relative file names. Keep literal credentials out of
 action definitions and restrict who can author Job actions in namespaces that
 contain privileged service accounts or Secrets.
+
+Jobs run in the profile's namespace on the cluster named by
+`spec.coordinatorClusterID`. With a legacy uncoordinated profile, each
+controller executes its local hooks on its own cluster. The site named by
+a planned switchover is the destination for service traffic.
+
+Use a map for literal environment strings, for example
+`env: { MODE: verify, LOG_LEVEL: info }`. Kubernetes expands references
+to earlier variables in list order. Use the list form when order or a
+`valueFrom` reference matters.
+
+#### Built-in SQL Jobs
+
+```yaml
+- name: verify
+  job:
+    template: postgres/verify
+    runbookConfigMap: postgres-runbook
+    accessSecret: primary-sql-access
+    serviceAccountName: postgres-handoff
+```
+
+The planned SQL templates are `postgres/handoff`, `postgres/verify`,
+`pxc/handoff`, and `pxc/verify`. Configure the release-pinned helpers image
+once on the controller using Helm's `failoverConfig.helpersImage`. KFM
+selects the command, supplies the operation's source and target, and
+mounts the supplied ConfigMap at `/runbook` and Secret at `/access`.
+The profile selects the inventory, access Secret, and local service
+account. The templates run on the failover-site coordinator in both
+directions.
+
+The handoff step fences writers and transfers the role. The verification
+step writes a marker, checks reverse replication, and reopens target
+admission. The default Job deadline is 30 minutes. PostgreSQL verification
+gets one Job retry by default. KFM records the helpers image in the
+accepted operation's configuration digest so a controller update cannot
+change the helper between steps.
 
 #### Vultr reserved IPs
 
