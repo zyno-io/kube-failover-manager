@@ -2,12 +2,15 @@
     <div class="flow">
         <section class="panel" aria-labelledby="verified-h">
             <h3 id="verified-h" class="eyebrow">Verified serving site</h3>
-            <p class="value">
-                <SiteTag v-if="service.activeSite" :site="service.activeSite" kind="verified" />
-                <span v-else class="tag warning"><AppIcon name="help" />Not verified</span>
-            </p>
+            <div>
+                <p class="value">
+                    <SiteTag v-if="service.activeSite" :site="service.activeSite" kind="verified" />
+                    <span v-else class="tag warning"><AppIcon name="help" />Not verified</span>
+                </p>
+                <p v-if="service.activeSite" class="site-generation">Generation {{ service.activeGeneration }}</p>
+            </div>
             <p class="detail muted">
-                <template v-if="service.activeSite">Generation {{ service.activeGeneration }}. Changes only after KFM verifies the writer and traffic.</template>
+                <template v-if="service.activeSite">Changes only after KFM verifies the writer and traffic.</template>
                 <template v-else>No serving site has been confirmed yet.</template>
             </p>
         </section>

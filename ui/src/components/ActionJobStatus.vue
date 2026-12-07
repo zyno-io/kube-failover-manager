@@ -92,7 +92,7 @@ const logsAvailable = computed(() => isOperator.value && !!props.namespace && !!
 
 const emptyText = computed(() => {
     if (props.action.state === 'Pending' || props.action.state === 'Running') return 'No pod has been created for this Job yet.';
-    return grafanaUrl.value ? 'This Job has no pods now. Its output is in Grafana.' : 'This Job has no pods now.';
+    return grafanaUrl.value ? 'This Job has no pods now. Check Grafana for retained output.' : 'This Job has no pods now.';
 });
 
 // Open panels, keyed by pod and container. Each panel polls only while it is open.
@@ -113,7 +113,7 @@ watch(pods, now => {
     if (!gone.length) return;
     open.value = open.value.filter(k => present.has(k));
     const [pod] = JSON.parse(gone[0]!) as [string, string];
-    removedNote.value = `Pod ${pod} was removed, so its live logs stopped.${grafanaUrl.value ? ' Its output is in Grafana.' : ''}`;
+    removedNote.value = `Pod ${pod} was removed, so its live logs stopped.${grafanaUrl.value ? ' Check Grafana for retained output.' : ''}`;
     announce(removedNote.value);
 });
 </script>

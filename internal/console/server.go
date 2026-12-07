@@ -49,6 +49,7 @@ type Config struct {
 	Environment    string
 	Profiles       map[client.ObjectKey]string
 	SiteIDs        map[string]string
+	Readiness      map[client.ObjectKey]map[string]EndpointCheck
 }
 
 type Server struct {
@@ -61,6 +62,7 @@ type Server struct {
 	coordinator  controller.FailoverServiceReconciler
 	profiles     map[client.ObjectKey]string
 	siteIDs      map[string]string
+	readiness    map[client.ObjectKey]map[string]EndpointCheck
 }
 
 func New(cfg Config) (*Server, error) {
@@ -80,7 +82,7 @@ func New(cfg Config) (*Server, error) {
 		openPodLogs: cfg.OpenPodLogs, grafana: grafana,
 		kube: cfg.Kube, authenticate: cfg.Authenticate, origin: cfg.Origin, environment: cfg.Environment,
 		coordinator: controller.FailoverServiceReconciler{ClusterID: cfg.ClusterID, ClusterRole: cfg.ClusterRole},
-		profiles:    cfg.Profiles, siteIDs: cfg.SiteIDs,
+		profiles:    cfg.Profiles, siteIDs: cfg.SiteIDs, readiness: cfg.Readiness,
 	}, nil
 }
 
@@ -94,6 +96,7 @@ func (s *Server) Handler(static http.Handler) http.Handler {
 	mux.HandleFunc("POST "+apiRoot+"/session/logout", s.secure(s.logout))
 	mux.HandleFunc("GET "+apiRoot+"/services", s.secure(s.listServices))
 	mux.HandleFunc("GET "+base, s.secure(s.getService))
+	mux.HandleFunc("GET "+base+"/yaml", s.secure(s.getServiceYAML))
 	mux.HandleFunc("GET "+operations, s.secure(s.listOperations))
 	mux.HandleFunc("GET "+oneOperation, s.secure(s.getOperation))
 	mux.HandleFunc("GET "+oneOperation+"/actions/{actionId}/logs", s.secure(s.readActionLogs))
@@ -212,6 +215,8 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) *failover.Failo
 func (s *Server) listServices(w http.ResponseWriter, r *http.Request, _ Identity) {
 	result := make([]service, 0, len(s.profiles))
 	now := time.Now().UTC()
+	readinessCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
 	for key := range s.profiles {
 		fs, err := s.load(r.Context(), key)
 		if errors.Is(err, errUnknownProfile) || apierrors.IsNotFound(err) {
@@ -221,7 +226,7 @@ func (s *Server) listServices(w http.ResponseWriter, r *http.Request, _ Identity
 			unavailable(w, err)
 			return
 		}
-		result = append(result, s.serviceView(fs, now))
+		result = append(result, s.serviceView(readinessCtx, fs, now))
 	}
 	slices.SortFunc(result, func(a, b service) int {
 		return strings.Compare(a.Namespace+"/"+a.Name, b.Namespace+"/"+b.Name)
@@ -232,7 +237,9 @@ func (s *Server) listServices(w http.ResponseWriter, r *http.Request, _ Identity
 func (s *Server) getService(w http.ResponseWriter, r *http.Request, _ Identity) {
 	if fs := s.profile(w, r); fs != nil {
 		w.Header().Set("ETag", revision(fs))
-		write(w, http.StatusOK, s.serviceView(fs, time.Now().UTC()))
+		readinessCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		write(w, http.StatusOK, s.serviceView(readinessCtx, fs, time.Now().UTC()))
 	}
 }
 

@@ -39,6 +39,8 @@ export interface ConsoleTransport {
     signOut(): Promise<void>;
     listServices(o?: ReadOptions): Promise<ServiceList>;
     getService(namespace: string, name: string, o?: ReadOptions): Promise<Service>;
+    /** The FailoverService configuration (no runtime state) as YAML text, read on demand by Operators. Never parsed or edited here. */
+    getServiceYaml(namespace: string, name: string, o?: ReadOptions): Promise<{ yaml: string }>;
     listOperations(namespace: string, name: string, query: { cursor?: string; limit?: number }, o?: ReadOptions): Promise<OperationPage>;
     getOperation(namespace: string, name: string, operationId: string, o?: ReadOptions): Promise<Operation>;
     /** A bounded snapshot of the latest output of one container in an action's Job pod. A read only; callers re-read to follow. */

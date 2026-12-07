@@ -106,6 +106,28 @@ func TestEmergencySubmission(t *testing.T) {
 	}
 }
 
+func TestServiceYAMLShowsConfigurationWithoutOperationState(t *testing.T) {
+	fs := testProfile()
+	fs.Spec.Operation = &failover.OperationRequest{Token: testToken}
+	fs.Annotations = map[string]string{"kubectl.kubernetes.io/last-applied-configuration": "private-previous-spec"}
+	handler, _ := testServer(t, fs)
+	path := "/api/v1/services/db/postgres/yaml"
+	request(t, handler, http.MethodGet, path, "", "", "", "", http.StatusUnauthorized)
+	response := request(t, handler, http.MethodGet, path, "", "", "", "valid", http.StatusOK)
+	body := response.Body.String()
+	for _, expected := range []string{"kfm.zyno.io/v1alpha1", "kind: FailoverService", "recordRecoveryPoint"} {
+		if !strings.Contains(body, expected) {
+			t.Errorf("profile YAML is missing %q", expected)
+		}
+	}
+	for _, private := range []string{testToken, "private-previous-spec", "status:"} {
+		if strings.Contains(body, private) {
+			t.Errorf("profile YAML contains private state")
+		}
+	}
+	request(t, handler, http.MethodGet, "/api/v1/services/db/other/yaml", "", "", "", "valid", http.StatusNotFound)
+}
+
 func TestExactRecoveryApproval(t *testing.T) {
 	fs := testProfile()
 	req := &failover.OperationRequest{

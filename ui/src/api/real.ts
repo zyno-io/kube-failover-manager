@@ -112,6 +112,12 @@ export const realTransport: ConsoleTransport = {
         return checkService(data);
     },
 
+    async getServiceYaml(namespace, name, o) {
+        const data = await call(() => DefaultApi.getServiceYaml({ path: { namespace, name }, signal: o?.signal, throwOnError: true }));
+        if (!isObject(data) || typeof data.yaml !== 'string') throw malformed('manifest');
+        return { yaml: data.yaml };
+    },
+
     async listOperations(namespace, name, query, o) {
         const data = await call(() => DefaultApi.listOperations({ path: { namespace, name }, query, signal: o?.signal, throwOnError: true }));
         if (!isObject(data) || !Array.isArray(data.operations)) throw malformed('operation history');

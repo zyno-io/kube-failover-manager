@@ -1,5 +1,5 @@
 <template>
-    <dialog ref="dialog" class="dialog" :aria-labelledby="titleId" :aria-describedby="describedBy" @cancel.prevent="onCancel">
+    <dialog ref="dialog" class="dialog" :class="{ wide }" :aria-labelledby="titleId" :aria-describedby="describedBy" @cancel.prevent="onCancel">
         <div v-if="open" class="dialog-card">
             <header class="dialog-header">
                 <h2 :id="titleId">{{ title }}</h2>
@@ -17,7 +17,8 @@
 <script lang="ts" setup>
 // A native <dialog> opened with showModal(): the browser provides the modal semantics, makes the rest
 // of the page inert, contains Tab focus and restores focus to the opener. Escape is routed through
-// `close` so a request in flight (`locked`) can never be dismissed from under the operator.
+// `close` so a request in flight (`locked`) can never be dismissed from under the operator. `closed` fires once
+// the native dialog has actually left the top layer, so a caller can open the next dialog without stacking them.
 import { nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 
 const props = defineProps<{
@@ -25,9 +26,11 @@ const props = defineProps<{
     title: string;
     locked?: boolean;
     describedBy?: string;
+    /** A wider card for read-only content such as manifests. */
+    wide?: boolean;
 }>();
 
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; closed: [] }>();
 
 const dialog = ref<HTMLDialogElement>();
 const titleId = `dlg-${useId()}`;
@@ -41,6 +44,7 @@ function sync() {
         void nextTick(() => el.querySelector<HTMLElement>('[data-autofocus]')?.focus());
     } else if (!props.open && el.open) {
         el.close();
+        emit('closed');
     }
 }
 
@@ -64,6 +68,10 @@ dialog.dialog {
     color: var(--text);
     box-shadow: var(--shadow-lg);
     overflow: hidden;
+
+    &.wide {
+        width: min(880px, calc(100vw - 24px));
+    }
 
     &::backdrop {
         background: rgba(10, 12, 16, 0.42);

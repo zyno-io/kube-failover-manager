@@ -182,7 +182,10 @@ describe('demo transport', () => {
     it('keeps a service the same object shape the generated types describe', async () => {
         const s: Service = await svc('data', 'pxc');
         expect(s.sites.map(x => x.site).sort()).toEqual(['Failover', 'Primary']);
-        expect(s.sites.find(x => x.site === 'Failover')?.readiness).toBe('NotReady');
+        const failover = s.sites.find(x => x.site === 'Failover');
+        expect(failover?.readiness).toBe('NotReady');
+        // A single ready endpoint makes a site Ready, so a NotReady site never reports one.
+        expect(failover?.message).toBe('No ready endpoints observed.');
     });
 });
 

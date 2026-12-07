@@ -27,7 +27,9 @@ export type IconName =
     | 'forward'
     | 'eye'
     | 'log-out'
-    | 'switch';
+    | 'switch'
+    | 'pause'
+    | 'code';
 
 export interface Badge {
     label: string;
@@ -98,6 +100,8 @@ export function readinessBadge(r: Readiness): Badge {
             return { label: 'Ready', tone: 'success', icon: 'check' };
         case 'NotReady':
             return { label: 'Not ready', tone: 'danger', icon: 'x' };
+        case 'Standby':
+            return { label: 'Standby', tone: 'neutral', icon: 'pause', hint: 'Intentionally scaled down. No ready endpoints are expected.' };
         case 'Unknown':
             return { label: 'Unknown', tone: 'warning', icon: 'help', hint: 'No observed evidence.' };
         default:

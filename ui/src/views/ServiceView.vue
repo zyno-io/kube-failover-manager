@@ -35,7 +35,36 @@
                 :next-attempt-at="poller.nextAttemptAt.value"
                 :observed-at="service.observedAt"
                 @refresh="poller.refresh()"
-            />
+            >
+                <template #actions>
+                    <button ref="switchoverTrigger" type="button" class="btn sm" aria-haspopup="dialog" data-testid="switchover-open" @click="chooserOpen = true">
+                        <AppIcon name="switch" />Switchover…
+                    </button>
+                    <button v-if="isOperator" ref="yamlTrigger" type="button" class="btn sm" aria-haspopup="dialog" data-testid="yaml-open" @click="yamlOpen = true">
+                        <AppIcon name="code" />View YAML
+                    </button>
+                </template>
+            </FreshnessBar>
+
+            <!-- An unconfirmed request stays visible on the page, not only inside the switchover dialog. -->
+            <div v-if="sw.state.intent && sw.state.step !== 'submitting'" class="notice warning" role="status" data-testid="unresolved">
+                <AppIcon name="alert-triangle" />
+                <div class="notice-body">
+                    <p>
+                        <strong>An earlier request may have been recorded.</strong>
+                        {{ sw.state.intent.mode === 'Emergency' ? 'An emergency failover' : 'A switch' }} to the {{ siteLabel(sw.state.intent.target) }} site was sent but
+                        never confirmed. Request <code>{{ shortId(sw.state.intent.requestId) }}</code> was not sent again.
+                        <template v-if="sw.state.lookup === 'not-found'">It is not recorded yet.</template>
+                        <template v-else-if="sw.state.lookup === 'failed'">Looking it up failed.</template>
+                    </p>
+                </div>
+                <div class="notice-actions">
+                    <button type="button" class="btn sm" :disabled="sw.state.lookup === 'checking'" @click="lookUp">
+                        {{ sw.state.lookup === 'checking' ? 'Checking…' : 'Check outcome' }}
+                    </button>
+                    <button type="button" class="btn sm ghost" @click="sw.open(service, sw.state.intent.target)">Details</button>
+                </div>
+            </div>
 
             <div v-if="poller.gone.value" class="notice warning" role="alert">
                 <AppIcon name="alert-triangle" />
@@ -84,8 +113,6 @@
                 </div>
             </section>
 
-            <SwitchoverPanel :service="service" :stale="poller.stale.value" :switchover="sw" />
-
             <section v-if="current" class="card" aria-labelledby="current-h">
                 <div class="card-header">
                     <div>
@@ -108,7 +135,7 @@
                 <div class="card-header">
                     <div>
                         <h2 id="sites-h">Sites</h2>
-                        <p>Readiness is observed evidence. An idle profile does not prove a site is healthy.</p>
+                        <p>Kubernetes endpoint observations for each site.</p>
                     </div>
                 </div>
                 <div class="table-wrap">
@@ -137,7 +164,8 @@
                                 </td>
                                 <td>
                                     <StatusTag :badge="readinessBadge(o.readiness)" />
-                                    <span v-if="o.readiness === 'Unknown'" class="muted hint"> No observed evidence.</span>
+                                    <p v-if="o.message" class="muted hint" data-testid="readiness-message">{{ o.message }}</p>
+                                    <p v-else-if="readinessBadge(o.readiness).hint && o.readiness !== 'Ready'" class="muted hint">{{ readinessBadge(o.readiness).hint }}</p>
                                 </td>
                                 <td class="nowrap">
                                     <time v-if="o.observedAt" :datetime="o.observedAt" :title="formatDateTime(o.observedAt)">{{ formatAge(o.observedAt, now) }}</time>
@@ -183,24 +211,37 @@
                     </div>
                 </dl>
             </section>
+
+            <SwitchoverChooser
+                :open="chooserOpen"
+                :service="service"
+                :stale="poller.stale.value"
+                :switchover="sw"
+                @close="chooserOpen = false"
+                @closed="onChooserClosed"
+                @review="review"
+            />
+            <SwitchoverDialog :switchover="sw" />
+            <ServiceYamlDialog :open="yamlOpen" :namespace="namespace" :name="name" @close="yamlOpen = false" @closed="focus(yamlTrigger)" />
         </template>
     </div>
 </template>
 
 <script lang="ts" setup>
-import { computed, onScopeDispose, watch } from 'vue';
+import { computed, nextTick, onScopeDispose, ref, useTemplateRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { showToast } from '@zyno-io/vue-foundation';
 
 import { transport } from '@/api';
 import { ApiError } from '@/api/errors';
-import type { Operation, OperationPage, Service } from '@/api/types';
+import type { Operation, OperationPage, Service, Site } from '@/api/types';
 import { announce } from '@/composables/announce';
+import { useSessionInfo } from '@/composables/session';
 import { useSwitchover } from '@/composables/switchover';
 import { usePageTitle } from '@/composables/title';
 import { useNow } from '@/composables/useNow';
 import { ACTIVE_POLL_MS, IDLE_POLL_MS, usePoller } from '@/composables/usePoller';
-import { formatAge, formatDateTime } from '@/lib/format';
+import { formatAge, formatDateTime, shortId } from '@/lib/format';
 import { isInTransition, modeBadge, operationStateBadge, phaseLabel, publicationLabel, readinessBadge, serviceStateBadge, siteLabel } from '@/lib/labels';
 import { describeError } from '@/lib/messages';
 import { awaitingApproval } from '@/lib/modes';
@@ -213,10 +254,12 @@ import FreshnessBar from '@/components/FreshnessBar.vue';
 import LoadingBlock from '@/components/LoadingBlock.vue';
 import OperationList from '@/components/OperationList.vue';
 import PageHeader from '@/components/PageHeader.vue';
+import ServiceYamlDialog from '@/components/ServiceYamlDialog.vue';
 import SiteFlow from '@/components/SiteFlow.vue';
 import SiteTag from '@/components/SiteTag.vue';
 import StatusTag from '@/components/StatusTag.vue';
-import SwitchoverPanel from '@/components/SwitchoverPanel.vue';
+import SwitchoverChooser from '@/components/SwitchoverChooser.vue';
+import SwitchoverDialog from '@/components/SwitchoverDialog.vue';
 
 const props = defineProps<{ namespace: string; name: string }>();
 const router = useRouter();
@@ -270,6 +313,47 @@ const requested = computed(() => {
     return s && (s.state === 'Queued' || s.state === 'Running' || s.state === 'Halted') ? (s.requestedSite ?? current.value?.target ?? null) : null;
 });
 const failedAction = computed(() => current.value?.actions.find(a => a.state === 'Failed') ?? null);
+
+// Dialogs open one at a time. Choosing a target closes the switchover dialog first, then opens the confirmation in
+// its place. Focus returns to the trigger that started the flow once the last dialog closes.
+const { isOperator } = useSessionInfo();
+const chooserOpen = ref(false);
+const yamlOpen = ref(false);
+const switchoverTrigger = useTemplateRef<HTMLButtonElement>('switchoverTrigger');
+const yamlTrigger = useTemplateRef<HTMLButtonElement>('yamlTrigger');
+let pendingTarget: Site | null = null;
+let confirmFromChooser = false;
+
+const focus = (el: HTMLElement | null) => void nextTick(() => el?.isConnected && el.focus());
+
+function review(target: Site) {
+    pendingTarget = target;
+    chooserOpen.value = false;
+}
+
+function onChooserClosed() {
+    const target = pendingTarget;
+    pendingTarget = null;
+    if (target && service.value) {
+        sw.open(service.value, target);
+        confirmFromChooser = sw.state.open;
+    } else focus(switchoverTrigger.value);
+}
+
+// A confirmation opened from the switchover dialog was opened from a dialog that no longer exists, so the browser
+// cannot restore focus there. Send it back to the trigger instead. Confirmations opened from the page keep the
+// browser's own focus restoration.
+watch(
+    () => sw.state.open,
+    (open, was) => {
+        if (was && !open && confirmFromChooser) {
+            confirmFromChooser = false;
+            focus(switchoverTrigger.value);
+        }
+    }
+);
+
+const lookUp = () => void sw.check();
 
 usePageTitle(() => (service.value ? service.value.label : `${props.namespace}/${props.name}`));
 
@@ -351,6 +435,8 @@ td.roles {
 }
 
 .hint {
+    max-width: 48ch;
+    margin-top: 4px;
     font-size: 12px;
 }
 

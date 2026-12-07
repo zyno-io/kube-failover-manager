@@ -202,6 +202,11 @@ function settle(svc: SimService, now: number) {
             svc.history.unshift(done);
             svc.activeSite = svc.live.target;
             svc.generation = svc.live.generationBefore + 1;
+            // The pre-actions scaled a standby target up, so its endpoints are now observed ready.
+            if (svc.readiness[svc.live.target] === 'Standby') {
+                svc.readiness[svc.live.target] = 'Ready';
+                delete svc.readinessMessage[svc.live.target];
+            }
             svc.live = null;
         }
     }
@@ -252,6 +257,7 @@ function serviceDto(svc: SimService, now: number): Service {
         site: s,
         clusterId: svc.clusters[s],
         readiness: svc.readiness[s],
+        ...(svc.readinessMessage[s] ? { message: svc.readinessMessage[s] } : {}),
         ...(svc.readiness[s] === 'Unknown' ? {} : { observedAt: iso(now - (s === 'Primary' ? 4 : 9) * SEC) })
     }));
     return {
@@ -270,6 +276,29 @@ function serviceDto(svc: SimService, now: number): Service {
         // Planned-only profiles omit the list entirely.
         ...(svc.emergency ? { emergencyTargets: emergencyCapabilities(svc, ev) } : {})
     };
+}
+
+/** A minimal, illustrative FailoverService configuration without runtime state. The live adapter returns the real one. */
+function demoManifest(svc: SimService, now: number): string {
+    settle(svc, now);
+    return [
+        '# Demo data: an illustrative manifest, not read from a cluster.',
+        'apiVersion: kfm.zyno.io/v1alpha1',
+        'kind: FailoverService',
+        'metadata:',
+        `  name: ${svc.name}`,
+        `  namespace: ${svc.namespace}`,
+        'spec:',
+        `  serviceName: ${svc.name}`,
+        `  failoverActive: ${svc.activeSite === 'Failover'}`,
+        '  primaryCluster:',
+        `    primaryModeAddress: ${svc.name}.${svc.namespace}.svc.cluster.local`,
+        '    failoverModeAddress: 192.0.2.20',
+        '  failoverCluster:',
+        '    primaryModeAddress: 192.0.2.10',
+        `    failoverModeAddress: ${svc.name}.${svc.namespace}.svc.cluster.local`,
+        ''
+    ].join('\n');
 }
 
 function operationsFor(svc: SimService, now: number): Operation[] {
@@ -311,6 +340,13 @@ export const demoTransport: ConsoleTransport = {
     async getService(namespace, name, o) {
         await begin(o);
         return serviceDto(find(namespace, name), Date.now());
+    },
+
+    async getServiceYaml(namespace, name, o) {
+        await begin(o);
+        // Like the live adapter: Operators only.
+        if (demoControls.role !== 'Operator') throw problem(403, 'forbidden', 'Forbidden', 'Operator access is required to view service YAML');
+        return { yaml: demoManifest(find(namespace, name), Date.now()) };
     },
 
     async listOperations(namespace, name, query, o) {

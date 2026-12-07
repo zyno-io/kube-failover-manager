@@ -49,6 +49,8 @@ const PATHS: Record<IconName, string[]> = {
     forward: ['M5 4l10 8-10 8V4z', 'M19 5v14'],
     eye: ['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z', circle(12, 12, 3)],
     'log-out': ['M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4', 'M16 17l5-5-5-5M21 12H9'],
-    switch: ['M8 3 4 7l4 4M4 7h16', 'M16 21l4-4-4-4M20 17H4']
+    switch: ['M8 3 4 7l4 4M4 7h16', 'M16 21l4-4-4-4M20 17H4'],
+    pause: [circle(12, 12, 10), 'M10 15V9M14 15V9'],
+    code: ['m16 18 6-6-6-6', 'm8 6-6 6 6 6']
 };
 </script>
