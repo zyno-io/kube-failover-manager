@@ -14,6 +14,8 @@ import (
 	failover "github.com/zyno-io/k8s-failover-manager/api/v1alpha1"
 )
 
+const readinessNotReady = "NotReady"
+
 type EndpointCheck struct {
 	Namespace string `json:"namespace"`
 	Service   string `json:"service"`
@@ -67,7 +69,7 @@ func (s *Server) observeSite(ctx context.Context, fs *failover.FailoverService, 
 	now := metav1.Now()
 	observation.ObservedAt = &now
 	if len(endpoints.Items) == 0 {
-		observation.Readiness, observation.Message = "NotReady", "No endpoint slices are published for this site."
+		observation.Readiness, observation.Message = readinessNotReady, "No endpoint slices are published for this site."
 		return observation
 	}
 	for _, slice := range endpoints.Items {
@@ -82,7 +84,7 @@ func (s *Server) observeSite(ctx context.Context, fs *failover.FailoverService, 
 	if check.Cold && active != "" && site != active && site != requested {
 		observation.Readiness, observation.Message = "Standby", "No ready endpoints. This site is configured to activate on demand."
 	} else {
-		observation.Readiness, observation.Message = "NotReady", "No ready endpoints observed."
+		observation.Readiness, observation.Message = readinessNotReady, "No ready endpoints observed."
 	}
 	return observation
 }

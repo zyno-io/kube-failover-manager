@@ -86,7 +86,9 @@ func run(ctx context.Context) error {
 		return err
 	}
 	scheme := runtime.NewScheme()
-	schemes := runtime.SchemeBuilder{failover.AddToScheme, batchv1.AddToScheme, corev1.AddToScheme, discoveryv1.AddToScheme}
+	schemes := runtime.SchemeBuilder{
+		failover.AddToScheme, batchv1.AddToScheme, corev1.AddToScheme, discoveryv1.AddToScheme,
+	}
 	if err := schemes.AddToScheme(scheme); err != nil {
 		return err
 	}

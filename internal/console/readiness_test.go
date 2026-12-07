@@ -7,7 +7,6 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -28,7 +27,7 @@ func TestSiteReadinessUsesOnlyTheNamedServiceAndSourceCluster(t *testing.T) {
 			Endpoints: []discoveryv1.Endpoint{{
 				Addresses: []string{"192.0.2.11"},
 				Conditions: discoveryv1.EndpointConditions{
-					Ready: ptr.To(true), Terminating: ptr.To(terminating),
+					Ready: new(true), Terminating: new(terminating),
 				},
 			}},
 		}
@@ -49,7 +48,7 @@ func TestSiteReadinessUsesOnlyTheNamedServiceAndSourceCluster(t *testing.T) {
 	if got := s.observeSite(ctx, profile, "Failover", "Primary", ""); got.Readiness != "Standby" || got.ObservedAt == nil {
 		t.Fatalf("inactive cold site = %+v", got)
 	}
-	if got := s.observeSite(ctx, profile, "Failover", "Primary", "Failover"); got.Readiness != "NotReady" {
+	if got := s.observeSite(ctx, profile, "Failover", "Primary", "Failover"); got.Readiness != readinessNotReady {
 		t.Fatalf("activating cold site = %+v", got)
 	}
 	if err := kube.Create(ctx, endpoints("ready", "standby", false)); err != nil {
