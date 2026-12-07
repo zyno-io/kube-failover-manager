@@ -79,7 +79,7 @@
                                 <td>
                                     <SiteTag v-if="s.activeSite" :site="s.activeSite" kind="verified" />
                                     <span v-else class="tag warning"><AppIcon name="help" />Not verified</span>
-                                    <span class="muted gen"> gen {{ s.activeGeneration }}</span>
+                                    <span class="site-generation">Generation {{ s.activeGeneration }}</span>
                                 </td>
                                 <td>
                                     <template v-if="requestedOf(s)">
@@ -88,7 +88,7 @@
                                     <span v-else class="muted">None</span>
                                 </td>
                                 <td class="sites">
-                                    <StatusTag v-for="o in s.sites" :key="o.site" :badge="siteReadiness(o)" />
+                                    <StatusTag v-for="o in s.sites" :key="o.site" :badge="siteReadiness(o)" :title="readinessDetail(o)" />
                                 </td>
                                 <td class="nowrap">{{ publicationLabel(s.publication) }}</td>
                                 <td class="nowrap">
@@ -114,6 +114,7 @@
                                 <dd>
                                     <SiteTag v-if="s.activeSite" :site="s.activeSite" kind="verified" />
                                     <span v-else class="tag warning"><AppIcon name="help" />Not verified</span>
+                                    <span class="site-generation">Generation {{ s.activeGeneration }}</span>
                                 </dd>
                             </div>
                             <div>
@@ -125,7 +126,7 @@
                             </div>
                             <div class="wide">
                                 <dt>Site readiness</dt>
-                                <dd class="sites"><StatusTag v-for="o in s.sites" :key="o.site" :badge="siteReadiness(o)" /></dd>
+                                <dd class="sites"><StatusTag v-for="o in s.sites" :key="o.site" :badge="siteReadiness(o)" :title="readinessDetail(o)" /></dd>
                             </div>
                             <div class="wide">
                                 <dt>Observed</dt>
@@ -197,6 +198,8 @@ const siteReadiness = (o: SiteObservation): Badge => {
     const b = readinessBadge(o.readiness);
     return { ...b, label: `${siteLabel(o.site)} ${b.label.toLowerCase()}` };
 };
+/** Tooltip text: the coordinator's observation message, else what the readiness value means. Endpoint evidence only. */
+const readinessDetail = (o: SiteObservation): string | undefined => o.message ?? readinessBadge(o.readiness).hint;
 </script>
 
 <style lang="scss" scoped>
@@ -258,10 +261,6 @@ const siteReadiness = (o: SiteObservation): Badge => {
 }
 
 .svc-id {
-    font-size: 11.5px;
-}
-
-.gen {
     font-size: 11.5px;
 }
 

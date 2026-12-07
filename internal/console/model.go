@@ -23,9 +23,11 @@ type capability struct {
 }
 
 type siteObservation struct {
-	Site      string `json:"site"`
-	ClusterID string `json:"clusterId,omitempty"`
-	Readiness string `json:"readiness"`
+	Site       string       `json:"site"`
+	ClusterID  string       `json:"clusterId,omitempty"`
+	Readiness  string       `json:"readiness"`
+	Message    string       `json:"message,omitempty"`
+	ObservedAt *metav1.Time `json:"observedAt,omitempty"`
 }
 
 type service struct {
@@ -188,7 +190,7 @@ func (s *Server) capability(fs *failover.FailoverService, mode, target string) c
 	return result
 }
 
-func (s *Server) serviceView(fs *failover.FailoverService, now time.Time) service {
+func (s *Server) serviceView(ctx context.Context, fs *failover.FailoverService, now time.Time) service {
 	view := service{
 		Namespace: fs.Namespace, Name: fs.Name, Label: s.profiles[client.ObjectKeyFromObject(fs)],
 		ActiveSite: activeSite(fs), ActiveGeneration: fs.Status.ActiveGeneration,
@@ -212,8 +214,7 @@ func (s *Server) serviceView(fs *failover.FailoverService, now time.Time) servic
 		if fs.Spec.Emergency != nil && slices.Contains(fs.Spec.Emergency.Targets, site) {
 			view.EmergencyTargets = append(view.EmergencyTargets, s.capability(fs, failover.OperationModeEmergency, site))
 		}
-		// Configuration and a verified serving site do not establish live site health.
-		view.Sites = append(view.Sites, siteObservation{Site: site, ClusterID: s.siteIDs[site], Readiness: "Unknown"})
+		view.Sites = append(view.Sites, s.observeSite(ctx, fs, site, view.ActiveSite, view.RequestedSite))
 	}
 	return view
 }

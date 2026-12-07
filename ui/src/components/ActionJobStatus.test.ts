@@ -218,7 +218,7 @@ describe('ActionJobStatus', () => {
     it('points a finished Job without pods at Grafana and refuses non-http links', () => {
         fakeLogs();
         render({ job: { name: 'restore-1234', grafanaLogsUrl: 'https://grafana.example/x' }, action: { ...action, state: 'Succeeded' } });
-        expect(wrapper!.get('[data-testid="no-pods"]').text()).toMatch(/Its output is in Grafana/);
+        expect(wrapper!.get('[data-testid="no-pods"]').text()).toMatch(/Check Grafana for retained output/);
         wrapper!.unmount();
 
         render({ job: { name: 'restore-1234', grafanaLogsUrl: 'javascript:alert(1)' }, action: { ...action, state: 'Succeeded' } });

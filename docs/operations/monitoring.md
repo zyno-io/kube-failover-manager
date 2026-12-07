@@ -1,5 +1,21 @@
 # Monitoring
 
+## Console site observations
+
+Set `KFM_CONSOLE_READINESS` to a JSON object keyed by profile
+`namespace/name`, then by `Primary` or `Failover`. Each check supplies a
+Kubernetes Service `namespace` and `service` to observe. Set
+`imported: true` to select MCS EndpointSlices from that site's cluster
+ID. The console service account needs `list` on EndpointSlices in the
+configured namespaces.
+
+The reading reports ready endpoints from the coordinator's Kubernetes
+API. Set `cold: true` for intentionally scaled-down sites. They show
+Standby when their slices are present, they have no ready endpoints,
+and the site is neither active nor the current requested target. The
+profile's transition actions remain responsible for service-specific
+failover checks.
+
 ## Console action logs
 
 An operation's action details show the current Job pods, including

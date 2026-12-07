@@ -48,6 +48,14 @@ const radio = (mode: 'Planned' | 'Emergency') => {
     return r;
 };
 const byTestId = <T extends HTMLElement = HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`);
+/** The one modal dialog currently open. */
+const openDialog = () => {
+    const open = document.querySelectorAll('dialog[open]');
+    if (open.length !== 1) throw new Error(`Expected one open dialog, found ${open.length}.`);
+    return open[0] as HTMLDialogElement;
+};
+/** Open the switchover dialog from its trigger beside Refresh. */
+const openSwitchover = () => click(byTestId('switchover-open')!);
 
 beforeAll(async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
@@ -94,8 +102,10 @@ describe('console app (demo transport)', () => {
         const r = await open('/services/data/postgresql');
         expect(text()).toContain('Serving state');
 
+        await openSwitchover();
         await click(button('Review failover'));
-        const dialog = document.querySelector('dialog')!;
+        // The confirmation replaces the switchover dialog: only one is ever open.
+        const dialog = openDialog();
         // PostgreSQL also offers Emergency, so nothing is preselected: the operator picks Planned explicitly.
         expect(dialog.textContent).toContain('Choose a switchover mode');
         expect(button('Choose a mode first').disabled).toBe(true);
@@ -139,6 +149,7 @@ describe('console app (demo transport)', () => {
     it('answers a stale confirmation by refreshing and requiring reconfirmation, then succeeds', async () => {
         const submit = vi.spyOn(demoTransport, 'submitOperation');
         await open('/services/voice/sipbridge');
+        await openSwitchover();
         await click(button('Review failover'));
         await click(button('Switch SIPbridge to Failover site'));
         await settle(400);
@@ -166,6 +177,7 @@ describe('console app (demo transport)', () => {
         const submit = vi.spyOn(demoTransport, 'submitOperation');
         const get = vi.spyOn(demoTransport, 'getOperation');
         const r = await open('/services/voice/rtpbridge');
+        await openSwitchover();
         await click(button('Review failover'));
         await click(button('Switch RTPbridge to Failover site'));
         await settle(800);
@@ -181,13 +193,15 @@ describe('console app (demo transport)', () => {
     it('halts JetStream at verification and shows the failed step without claiming success', async () => {
         const r = await open('/services/messaging/jetstream');
         // A planned-only profile keeps the simple planned flow: no mode choice, no emergency wording.
-        expect(text()).toContain('Planned switchover');
+        await openSwitchover();
+        expect(openDialog().textContent).toContain('Planned switchover');
+        expect(openDialog().textContent?.toLowerCase()).not.toContain('emergency');
         expect(byTestId('modes-Failover')).toBeNull();
         await click(button('Review failover'));
         expect(byTestId('mode-fact')).not.toBeNull();
         expect(byTestId('mode-choice')).toBeNull();
-        expect(document.querySelector('dialog')!.textContent).toContain('Confirm planned switchover');
-        expect(document.querySelector('dialog')!.textContent?.toLowerCase()).not.toContain('emergency');
+        expect(openDialog().textContent).toContain('Confirm planned switchover');
+        expect(openDialog().textContent?.toLowerCase()).not.toContain('emergency');
         await click(button('Switch JetStream to Failover site'));
         await settle(400);
         await routeIs(r, 'operation');
@@ -201,12 +215,13 @@ describe('console app (demo transport)', () => {
         const submit = vi.spyOn(demoTransport, 'submitOperation');
         const approve = vi.spyOn(demoTransport, 'approveRecoveryPoint');
         const r = await open('/services/data/postgresql');
-        expect(text()).toContain('Switchover and emergency failover');
+        await openSwitchover();
+        expect(openDialog().textContent).toContain('Switchover and emergency failover');
         expect(byTestId('modes-Failover')?.textContent).toContain('Emergency available');
 
         await click(button('Review failover'));
         await click(radio('Emergency'));
-        const dialog = document.querySelector('dialog')!;
+        const dialog = openDialog();
         expect(dialog.textContent).toContain('Confirm emergency failover');
         expect(byTestId('emergency-notice')?.textContent).toContain('Confirming here does not approve the recovery point.');
         await click(button('Start emergency failover of PostgreSQL to Failover site'));
@@ -272,6 +287,7 @@ describe('console app (demo transport)', () => {
     it('keeps recovery-point approval unavailable for a viewer and while data is stale', async () => {
         const approve = vi.spyOn(demoTransport, 'approveRecoveryPoint');
         const r = await open('/services/data/postgresql');
+        await openSwitchover();
         await click(button('Review failover'));
         await click(radio('Emergency'));
         await click(button('Start emergency failover of PostgreSQL to Failover site'));
@@ -345,13 +361,17 @@ describe('console app (demo transport)', () => {
         await settle();
         await refreshing;
         await open('/services/data/postgresql');
-        expect(text()).toContain('Read-only');
+        // The YAML is Operator-only, so a viewer is not offered it.
+        expect(byTestId('yaml-open')).toBeNull();
+        await openSwitchover();
+        expect(openDialog().textContent).toContain('Read-only');
         expect(button('Review failover').disabled).toBe(true);
         expect(text()).toContain('Read-only: your account cannot submit switchovers.');
     });
 
     it('marks data stale during an outage, disables submission, then recovers', async () => {
         await open('/services/data/postgresql');
+        await openSwitchover();
         expect(button('Review failover').disabled).toBe(false);
 
         demoControls.outage = true;
@@ -364,6 +384,70 @@ describe('console app (demo transport)', () => {
         await settle(10_000);
         expect(text()).not.toContain('This view may be out of date.');
         expect(button('Review failover').disabled).toBe(false);
+    });
+
+    it('opens switchover in a dialog beside Refresh and hands off to the confirmation, one dialog at a time', async () => {
+        const submit = vi.spyOn(demoTransport, 'submitOperation');
+        await open('/services/data/postgresql');
+        const trigger = byTestId<HTMLButtonElement>('switchover-open')!;
+        // Switchover sits immediately after Refresh, then View YAML, and the switchover choices are not on the page until it is used.
+        expect(button('Refresh').nextElementSibling).toBe(trigger);
+        expect(trigger.nextElementSibling).toBe(byTestId('yaml-open'));
+        expect(document.querySelectorAll('dialog[open]')).toHaveLength(0);
+        expect(byTestId('modes-Failover')).toBeNull();
+
+        await openSwitchover();
+        expect(openDialog().textContent).toContain('Switchover and emergency failover');
+        await click(button(/^\s*Close\s*$/));
+        expect(document.querySelectorAll('dialog[open]')).toHaveLength(0);
+        expect(document.activeElement).toBe(trigger);
+
+        await openSwitchover();
+        await click(button('Review failover'));
+        expect(openDialog().textContent).toContain('Choose a switchover mode');
+        expect(byTestId('modes-Failover')).toBeNull(); // the switchover dialog closed first
+        await click(button(/^\s*Cancel\s*$/));
+        expect(document.querySelectorAll('dialog[open]')).toHaveLength(0);
+        expect(document.activeElement).toBe(trigger);
+        expect(submit).not.toHaveBeenCalled();
+    });
+
+    it('reads the service YAML only on request and shows it as escaped, read-only text', async () => {
+        const read = vi.spyOn(demoTransport, 'getServiceYaml');
+        await open('/services/data/postgresql');
+        await settle(5000);
+        expect(read).not.toHaveBeenCalled();
+
+        await click(byTestId('yaml-open')!);
+        expect(openDialog().querySelector('[aria-label="Loading YAML"]')).not.toBeNull();
+        await settle();
+        expect(read).toHaveBeenCalledTimes(1);
+        expect(read.mock.calls[0]!.slice(0, 2)).toEqual(['data', 'postgresql']);
+        const yaml = byTestId('service-yaml')!;
+        expect(yaml.textContent).toContain('kind: FailoverService');
+        expect(yaml.textContent).toContain('name: postgresql');
+        expect(openDialog().querySelector('textarea, input, [contenteditable]')).toBeNull();
+        await click(button(/^\s*Close\s*$/));
+        expect(document.activeElement).toBe(byTestId('yaml-open'));
+
+        // Markup in the manifest is shown as text, never rendered.
+        read.mockResolvedValueOnce({ yaml: 'note: <img src=x onerror=alert(1)><b>bold</b>' });
+        await click(byTestId('yaml-open')!);
+        await settle();
+        expect(byTestId('service-yaml')!.textContent).toContain('<img src=x onerror=alert(1)><b>bold</b>');
+        expect(byTestId('service-yaml')!.querySelector('img, b')).toBeNull();
+        await click(button(/^\s*Close\s*$/));
+
+        // A failed read says so and can be tried again.
+        demoControls.outage = true;
+        await click(byTestId('yaml-open')!);
+        await settle();
+        expect(byTestId('service-yaml')).toBeNull();
+        expect(openDialog().querySelector('.notice.danger')).not.toBeNull();
+        demoControls.outage = false;
+        await click(button('Try again'));
+        await settle();
+        expect(byTestId('service-yaml')?.textContent).toContain('kind: FailoverService');
     });
 
     it('replaces the page with sign-in when the session ends, and never shows stale data', async () => {

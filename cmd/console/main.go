@@ -18,6 +18,7 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -72,12 +73,22 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	siteIDs := map[string]string{
+		failover.OperationTargetPrimary:  os.Getenv("KFM_PRIMARY_SITE"),
+		failover.OperationTargetFailover: os.Getenv("KFM_FAILOVER_SITE"),
+	}
+	readiness, err := console.ParseReadiness(os.Getenv("KFM_CONSOLE_READINESS"), profiles, siteIDs)
+	if err != nil {
+		return err
+	}
 	static, err := assets("/srv")
 	if err != nil {
 		return err
 	}
 	scheme := runtime.NewScheme()
-	schemes := runtime.SchemeBuilder{failover.AddToScheme, batchv1.AddToScheme, corev1.AddToScheme}
+	schemes := runtime.SchemeBuilder{
+		failover.AddToScheme, batchv1.AddToScheme, corev1.AddToScheme, discoveryv1.AddToScheme,
+	}
 	if err := schemes.AddToScheme(scheme); err != nil {
 		return err
 	}
@@ -102,10 +113,7 @@ func run(ctx context.Context) error {
 		Kube: kube, Authenticate: authenticate, Profiles: profiles,
 		Origin: os.Getenv("KFM_CONSOLE_ORIGIN"), Environment: os.Getenv("KFM_CONSOLE_ENVIRONMENT"),
 		ClusterID: os.Getenv("CLUSTER_ID"), ClusterRole: os.Getenv("CLUSTER_ROLE"),
-		SiteIDs: map[string]string{
-			failover.OperationTargetPrimary:  os.Getenv("KFM_PRIMARY_SITE"),
-			failover.OperationTargetFailover: os.Getenv("KFM_FAILOVER_SITE"),
-		},
+		SiteIDs: siteIDs, Readiness: readiness,
 	})
 	if err != nil {
 		return err

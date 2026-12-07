@@ -76,6 +76,8 @@ export interface SimService {
     publication: Publication;
     clusters: Record<Site, string>;
     readiness: Record<Site, Readiness>;
+    /** Optional observation message per site, as the coordinator reports it. */
+    readinessMessage: Partial<Record<Site, string>>;
     activeSite: Site;
     generation: number;
     history: Operation[];
@@ -430,6 +432,7 @@ export function buildServices(now: number): SimService[] {
         publication,
         clusters: { Primary: 'zc-stg-primary', Failover: 'zc-stg-failover' },
         readiness: { ...readiness },
+        readinessMessage: {},
         activeSite,
         generation,
         history: buildHistory(key, namespace, name, historyCount, activeSite, generation, now, historyCount > 8 ? 40 * DAY : 14 * DAY, PLANS[key]!),
@@ -446,8 +449,14 @@ export function buildServices(now: number): SimService[] {
     // PostgreSQL offers Emergency in the failover direction; the first approval finds its recovery point re-recorded.
     const postgres = mk('postgresql', 'data', 'postgresql', 'PostgreSQL', 'ExternalName', 'Primary', 14, ready, 34, 'point-moves-once', { targets: ['Failover'], valid: true });
     const pxc = mk('pxc', 'data', 'pxc', 'PXC', 'ExternalName', 'Primary', 7, { Primary: 'Ready', Failover: 'NotReady' }, 5);
+    pxc.readinessMessage.Failover = 'No ready endpoints observed.';
     // Redis lists an emergency target whose Jobs are not valid, so the server reports Emergency as unavailable.
-    const redis = mk('redis', 'cache', 'redis', 'Redis', 'ExternalName', 'Failover', 9, ready, 4, undefined, { targets: ['Primary'], valid: false });
+    // Its Primary site is intentionally scaled down while Failover serves, so it is observed as Standby.
+    const redis = mk('redis', 'cache', 'redis', 'Redis', 'ExternalName', 'Failover', 9, { Primary: 'Standby', Failover: 'Ready' }, 4, undefined, {
+        targets: ['Primary'],
+        valid: false
+    });
+    redis.readinessMessage.Primary = 'StatefulSet redis is intentionally scaled to 0 replicas.';
     const jetstream = mk('jetstream', 'messaging', 'jetstream', 'JetStream', 'ExternalName', 'Primary', 21, ready, 6, 'halt-at-verify');
     const sipbridge = mk('sipbridge', 'voice', 'sipbridge', 'SIPbridge', 'External', 'Primary', 5, ready, 3, 'stale-once');
     const rtpbridge = mk('rtpbridge', 'voice', 'rtpbridge', 'RTPbridge', 'ExternalName', 'Primary', 12, ready, 4, 'lost-response-once');

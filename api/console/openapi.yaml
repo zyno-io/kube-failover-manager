@@ -81,6 +81,27 @@ paths:
         '401': { $ref: '#/components/responses/NotSignedIn' }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/services/{namespace}/{name}/yaml:
+    parameters:
+      - $ref: '#/components/parameters/Namespace'
+      - $ref: '#/components/parameters/ServiceName'
+    get:
+      operationId: getServiceYaml
+      summary: View an enrolled service's runbook YAML (operator access)
+      responses:
+        '200':
+          description: Current FailoverService configuration without runtime state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [yaml]
+                properties:
+                  yaml: { type: string }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/services/{namespace}/{name}/operations:
     parameters:
       - $ref: '#/components/parameters/Namespace'
@@ -350,7 +371,8 @@ components:
       description: Failover is the standby-side target for this profile.
     Readiness:
       type: string
-      enum: [Ready, NotReady, Unknown]
+      enum: [Ready, NotReady, Standby, Unknown]
+      description: Observed Kubernetes endpoint state. Standby is configured to activate on demand.
     Phase:
       type: string
       enum: [ExecutingPreActions, UpdatingResources, FlushingConnections, ExecutingPostActions]
@@ -379,6 +401,7 @@ components:
         clusterId: { type: string }
         readiness: { $ref: '#/components/schemas/Readiness' }
         observedAt: { type: string, format: date-time }
+        message: { type: string }
     Service:
       type: object
       required: [namespace, name, label, state, publication, activeGeneration, observedAt, revision, sites, plannedTargets]

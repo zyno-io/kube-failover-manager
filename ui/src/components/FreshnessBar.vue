@@ -14,6 +14,8 @@
             <button type="button" class="btn sm" :disabled="fetching" :aria-busy="fetching" @click="$emit('refresh')">
                 <AppIcon name="refresh" :class="{ spin: fetching }" />Refresh
             </button>
+            <!-- Page actions that belong beside Refresh, such as dialog triggers. -->
+            <slot name="actions" />
         </div>
         <div v-if="stale" class="notice warning" role="status">
             <AppIcon name="alert-triangle" />
