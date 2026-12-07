@@ -297,12 +297,12 @@ spec:
                         configuration
                       rule: 'has(self.template) ? !has(self.image) && !has(self.command)
                         && !has(self.args) && !has(self.script) : has(self.image)
-                        && self.image != ”'
+                        && size(self.image) > 0'
                     - message: SQL templates require runbookConfigMap, accessSecret
                         and serviceAccountName
                       rule: 'has(self.template) ? has(self.runbookConfigMap) && has(self.accessSecret)
-                        && has(self.serviceAccountName) && self.serviceAccountName
-                        != ” : !has(self.runbookConfigMap) && !has(self.accessSecret)'
+                        && has(self.serviceAccountName) && size(self.serviceAccountName)
+                        > 0 : !has(self.runbookConfigMap) && !has(self.accessSecret)'
                   promoteTarget:
                     description: promoteTarget confirms the approved recovery point
                       and source fence before promoting.
@@ -484,12 +484,12 @@ spec:
                         configuration
                       rule: 'has(self.template) ? !has(self.image) && !has(self.command)
                         && !has(self.args) && !has(self.script) : has(self.image)
-                        && self.image != ”'
+                        && size(self.image) > 0'
                     - message: SQL templates require runbookConfigMap, accessSecret
                         and serviceAccountName
                       rule: 'has(self.template) ? has(self.runbookConfigMap) && has(self.accessSecret)
-                        && has(self.serviceAccountName) && self.serviceAccountName
-                        != ” : !has(self.runbookConfigMap) && !has(self.accessSecret)'
+                        && has(self.serviceAccountName) && size(self.serviceAccountName)
+                        > 0 : !has(self.runbookConfigMap) && !has(self.accessSecret)'
                   recordRecoveryPoint:
                     description: recordRecoveryPoint writes the durable position and
                       possible data loss as JSON to /dev/termination-log.
@@ -671,12 +671,12 @@ spec:
                         configuration
                       rule: 'has(self.template) ? !has(self.image) && !has(self.command)
                         && !has(self.args) && !has(self.script) : has(self.image)
-                        && self.image != ”'
+                        && size(self.image) > 0'
                     - message: SQL templates require runbookConfigMap, accessSecret
                         and serviceAccountName
                       rule: 'has(self.template) ? has(self.runbookConfigMap) && has(self.accessSecret)
-                        && has(self.serviceAccountName) && self.serviceAccountName
-                        != ” : !has(self.runbookConfigMap) && !has(self.accessSecret)'
+                        && has(self.serviceAccountName) && size(self.serviceAccountName)
+                        > 0 : !has(self.runbookConfigMap) && !has(self.accessSecret)'
                   targets:
                     description: targets lists the sites this workflow can recover.
                       Jobs receive the requested site at runtime.
@@ -870,12 +870,12 @@ spec:
                         configuration
                       rule: 'has(self.template) ? !has(self.image) && !has(self.command)
                         && !has(self.args) && !has(self.script) : has(self.image)
-                        && self.image != ”'
+                        && size(self.image) > 0'
                     - message: SQL templates require runbookConfigMap, accessSecret
                         and serviceAccountName
                       rule: 'has(self.template) ? has(self.runbookConfigMap) && has(self.accessSecret)
-                        && has(self.serviceAccountName) && self.serviceAccountName
-                        != ” : !has(self.runbookConfigMap) && !has(self.accessSecret)'
+                        && has(self.serviceAccountName) && size(self.serviceAccountName)
+                        > 0 : !has(self.runbookConfigMap) && !has(self.accessSecret)'
                   verifyTarget:
                     description: verifyTarget confirms the promoted service can serve
                       before KFM publishes its address.
@@ -1057,12 +1057,12 @@ spec:
                         configuration
                       rule: 'has(self.template) ? !has(self.image) && !has(self.command)
                         && !has(self.args) && !has(self.script) : has(self.image)
-                        && self.image != ”'
+                        && size(self.image) > 0'
                     - message: SQL templates require runbookConfigMap, accessSecret
                         and serviceAccountName
                       rule: 'has(self.template) ? has(self.runbookConfigMap) && has(self.accessSecret)
-                        && has(self.serviceAccountName) && self.serviceAccountName
-                        != ” : !has(self.runbookConfigMap) && !has(self.accessSecret)'
+                        && has(self.serviceAccountName) && size(self.serviceAccountName)
+                        > 0 : !has(self.runbookConfigMap) && !has(self.accessSecret)'
                 required:
                 - fenceSource
                 - promoteTarget
@@ -1330,12 +1330,12 @@ spec:
                                   command configuration
                                 rule: 'has(self.template) ? !has(self.image) && !has(self.command)
                                   && !has(self.args) && !has(self.script) : has(self.image)
-                                  && self.image != ”'
+                                  && size(self.image) > 0'
                               - message: SQL templates require runbookConfigMap, accessSecret
                                   and serviceAccountName
                                 rule: 'has(self.template) ? has(self.runbookConfigMap)
                                   && has(self.accessSecret) && has(self.serviceAccountName)
-                                  && self.serviceAccountName != ” : !has(self.runbookConfigMap)
+                                  && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap)
                                   && !has(self.accessSecret)'
                             maxRetries:
                               description: maxRetries overrides the default number
@@ -1733,12 +1733,12 @@ spec:
                                   command configuration
                                 rule: 'has(self.template) ? !has(self.image) && !has(self.command)
                                   && !has(self.args) && !has(self.script) : has(self.image)
-                                  && self.image != ”'
+                                  && size(self.image) > 0'
                               - message: SQL templates require runbookConfigMap, accessSecret
                                   and serviceAccountName
                                 rule: 'has(self.template) ? has(self.runbookConfigMap)
                                   && has(self.accessSecret) && has(self.serviceAccountName)
-                                  && self.serviceAccountName != ” : !has(self.runbookConfigMap)
+                                  && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap)
                                   && !has(self.accessSecret)'
                             maxRetries:
                               description: maxRetries overrides the default number
@@ -2144,12 +2144,12 @@ spec:
                                   command configuration
                                 rule: 'has(self.template) ? !has(self.image) && !has(self.command)
                                   && !has(self.args) && !has(self.script) : has(self.image)
-                                  && self.image != ”'
+                                  && size(self.image) > 0'
                               - message: SQL templates require runbookConfigMap, accessSecret
                                   and serviceAccountName
                                 rule: 'has(self.template) ? has(self.runbookConfigMap)
                                   && has(self.accessSecret) && has(self.serviceAccountName)
-                                  && self.serviceAccountName != ” : !has(self.runbookConfigMap)
+                                  && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap)
                                   && !has(self.accessSecret)'
                             maxRetries:
                               description: maxRetries overrides the default number
@@ -2547,12 +2547,12 @@ spec:
                                   command configuration
                                 rule: 'has(self.template) ? !has(self.image) && !has(self.command)
                                   && !has(self.args) && !has(self.script) : has(self.image)
-                                  && self.image != ”'
+                                  && size(self.image) > 0'
                               - message: SQL templates require runbookConfigMap, accessSecret
                                   and serviceAccountName
                                 rule: 'has(self.template) ? has(self.runbookConfigMap)
                                   && has(self.accessSecret) && has(self.serviceAccountName)
-                                  && self.serviceAccountName != ” : !has(self.runbookConfigMap)
+                                  && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap)
                                   && !has(self.accessSecret)'
                             maxRetries:
                               description: maxRetries overrides the default number
@@ -3044,12 +3044,12 @@ spec:
                                   command configuration
                                 rule: 'has(self.template) ? !has(self.image) && !has(self.command)
                                   && !has(self.args) && !has(self.script) : has(self.image)
-                                  && self.image != ”'
+                                  && size(self.image) > 0'
                               - message: SQL templates require runbookConfigMap, accessSecret
                                   and serviceAccountName
                                 rule: 'has(self.template) ? has(self.runbookConfigMap)
                                   && has(self.accessSecret) && has(self.serviceAccountName)
-                                  && self.serviceAccountName != ” : !has(self.runbookConfigMap)
+                                  && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap)
                                   && !has(self.accessSecret)'
                             maxRetries:
                               description: maxRetries overrides the default number
@@ -3447,12 +3447,12 @@ spec:
                                   command configuration
                                 rule: 'has(self.template) ? !has(self.image) && !has(self.command)
                                   && !has(self.args) && !has(self.script) : has(self.image)
-                                  && self.image != ”'
+                                  && size(self.image) > 0'
                               - message: SQL templates require runbookConfigMap, accessSecret
                                   and serviceAccountName
                                 rule: 'has(self.template) ? has(self.runbookConfigMap)
                                   && has(self.accessSecret) && has(self.serviceAccountName)
-                                  && self.serviceAccountName != ” : !has(self.runbookConfigMap)
+                                  && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap)
                                   && !has(self.accessSecret)'
                             maxRetries:
                               description: maxRetries overrides the default number
@@ -3858,12 +3858,12 @@ spec:
                                   command configuration
                                 rule: 'has(self.template) ? !has(self.image) && !has(self.command)
                                   && !has(self.args) && !has(self.script) : has(self.image)
-                                  && self.image != ”'
+                                  && size(self.image) > 0'
                               - message: SQL templates require runbookConfigMap, accessSecret
                                   and serviceAccountName
                                 rule: 'has(self.template) ? has(self.runbookConfigMap)
                                   && has(self.accessSecret) && has(self.serviceAccountName)
-                                  && self.serviceAccountName != ” : !has(self.runbookConfigMap)
+                                  && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap)
                                   && !has(self.accessSecret)'
                             maxRetries:
                               description: maxRetries overrides the default number
@@ -4261,12 +4261,12 @@ spec:
                                   command configuration
                                 rule: 'has(self.template) ? !has(self.image) && !has(self.command)
                                   && !has(self.args) && !has(self.script) : has(self.image)
-                                  && self.image != ”'
+                                  && size(self.image) > 0'
                               - message: SQL templates require runbookConfigMap, accessSecret
                                   and serviceAccountName
                                 rule: 'has(self.template) ? has(self.runbookConfigMap)
                                   && has(self.accessSecret) && has(self.serviceAccountName)
-                                  && self.serviceAccountName != ” : !has(self.runbookConfigMap)
+                                  && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap)
                                   && !has(self.accessSecret)'
                             maxRetries:
                               description: maxRetries overrides the default number

@@ -112,8 +112,8 @@ type HTTPAction struct {
 }
 
 // JobAction defines a Kubernetes Job to run.
-// +kubebuilder:validation:XValidation:rule="has(self.template) ? !has(self.image) && !has(self.command) && !has(self.args) && !has(self.script) : has(self.image) && self.image != ”",message="provide a template or an explicit image and command configuration"
-// +kubebuilder:validation:XValidation:rule="has(self.template) ? has(self.runbookConfigMap) && has(self.accessSecret) && has(self.serviceAccountName) && self.serviceAccountName != ” : !has(self.runbookConfigMap) && !has(self.accessSecret)",message="SQL templates require runbookConfigMap, accessSecret and serviceAccountName"
+// +kubebuilder:validation:XValidation:rule="has(self.template) ? !has(self.image) && !has(self.command) && !has(self.args) && !has(self.script) : has(self.image) && size(self.image) > 0",message="provide a template or an explicit image and command configuration"
+// +kubebuilder:validation:XValidation:rule="has(self.template) ? has(self.runbookConfigMap) && has(self.accessSecret) && has(self.serviceAccountName) && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap) && !has(self.accessSecret)",message="SQL templates require runbookConfigMap, accessSecret and serviceAccountName"
 type JobAction struct {
 	// template selects a built-in Job from the controller's configured helpers image.
 	// +optional
