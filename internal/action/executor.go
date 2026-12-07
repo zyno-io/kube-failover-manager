@@ -58,6 +58,8 @@ type Result struct {
 	Message string
 	// JobName is the name of the Job created, if applicable.
 	JobName string
+	// JobCluster identifies the site where the Job ran.
+	JobCluster string
 }
 
 // Executor defines the interface for executing a single action type.
@@ -67,7 +69,7 @@ type Executor interface {
 
 // CleanupExecutor defines the interface for cleaning up resources created by an action.
 type CleanupExecutor interface {
-	Cleanup(ctx context.Context, jobName string, namespace string) error
+	Cleanup(ctx context.Context, jobName, namespace, cluster string) error
 }
 
 // MultiExecutor dispatches action execution to the appropriate executor
@@ -117,9 +119,9 @@ func (m *MultiExecutor) Execute(ctx context.Context, action *failoverv1alpha1.Fa
 }
 
 // Cleanup delegates cleanup to the job executor.
-func (m *MultiExecutor) Cleanup(ctx context.Context, jobName string, namespace string) error {
+func (m *MultiExecutor) Cleanup(ctx context.Context, jobName, namespace, cluster string) error {
 	if m.Job == nil {
 		return fmt.Errorf("cannot cleanup job %q: Job executor not configured", jobName)
 	}
-	return m.Job.Cleanup(ctx, jobName, namespace)
+	return m.Job.Cleanup(ctx, jobName, namespace, cluster)
 }

@@ -11,10 +11,9 @@ import (
 type grafanaLogs struct {
 	baseURL    *url.URL
 	datasource string
-	cluster    string
 }
 
-func newGrafanaLogs(origin, datasource, cluster string) (*grafanaLogs, error) {
+func newGrafanaLogs(origin, datasource string) (*grafanaLogs, error) {
 	if origin == "" && datasource == "" {
 		return nil, nil
 	}
@@ -23,11 +22,11 @@ func newGrafanaLogs(origin, datasource, cluster string) (*grafanaLogs, error) {
 		base.RawQuery != "" || base.Fragment != "" || datasource == "" {
 		return nil, fmt.Errorf("configure an HTTPS Grafana URL and Loki datasource together")
 	}
-	return &grafanaLogs{baseURL: base, datasource: datasource, cluster: cluster}, nil
+	return &grafanaLogs{baseURL: base, datasource: datasource}, nil
 }
 
-func (g *grafanaLogs) link(namespace string, step action, now time.Time) string {
-	if g == nil || step.Job == nil || step.StartedAt == nil {
+func (g *grafanaLogs) link(namespace string, step action, now time.Time, cluster string) string {
+	if g == nil || step.Job == nil || step.StartedAt == nil || cluster == "" {
 		return ""
 	}
 	start := step.StartedAt.Add(-time.Minute)
@@ -35,7 +34,7 @@ func (g *grafanaLogs) link(namespace string, step action, now time.Time) string 
 	if step.CompletedAt != nil {
 		end = step.CompletedAt.Time
 	}
-	selector := fmt.Sprintf("{cluster=%q, namespace=%q, kfm_action_job=%q}", g.cluster, namespace, step.Job.Name)
+	selector := fmt.Sprintf("{cluster=%q, namespace=%q, kfm_action_job=%q}", cluster, namespace, step.Job.Name)
 	panes := map[string]any{"kfm": map[string]any{
 		"datasource": g.datasource,
 		"queries": []map[string]any{{

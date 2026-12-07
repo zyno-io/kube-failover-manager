@@ -550,6 +550,9 @@ func (r *FailoverServiceReconciler) handleActionState(
 	// Mark as running and persist BEFORE executing side effects (crash-safety)
 	if result.Status == failoverv1alpha1.ActionStatusPending {
 		result.Status = failoverv1alpha1.ActionStatusRunning
+		if currentAction.Job != nil {
+			result.JobCluster = currentAction.Job.Cluster
+		}
 		now := metav1.Now()
 		result.StartedAt = &now
 		if err := r.Status().Update(ctx, fs); err != nil {
@@ -674,7 +677,11 @@ func (r *FailoverServiceReconciler) runAction(
 			actionCtx = action.ContextWithJobEnvironment(actionCtx, emergencyJobEnvironment(transition))
 			actionCtx = action.ContextWithJobOwnerVerification(actionCtx)
 		}
-		execResult, err = r.ActionExecutor.Execute(actionCtx, currentAction, fs.Namespace, namePrefix, transition.CurrentActionIndex)
+		if currentAction.Job != nil && result.JobCluster != "" && result.JobCluster != currentAction.Job.Cluster {
+			err = fmt.Errorf("job placement changed from %s to %s while running", result.JobCluster, currentAction.Job.Cluster)
+		} else {
+			execResult, err = r.ActionExecutor.Execute(actionCtx, currentAction, fs.Namespace, namePrefix, transition.CurrentActionIndex)
+		}
 	}
 	if err != nil {
 		result.RetryCount++
@@ -705,6 +712,10 @@ func (r *FailoverServiceReconciler) runAction(
 
 	changed := result.JobName != execResult.JobName || result.Message != execResult.Message
 	result.JobName = execResult.JobName
+	if execResult.JobCluster != "" {
+		changed = changed || result.JobCluster != execResult.JobCluster
+		result.JobCluster = execResult.JobCluster
+	}
 	result.Message = execResult.Message
 
 	if !execResult.Completed {
@@ -1555,10 +1566,12 @@ func (r *FailoverServiceReconciler) cleanupTransitionJobs(ctx context.Context, f
 		return
 	}
 
+	owner := metav1.NewControllerRef(fs, failoverv1alpha1.GroupVersion.WithKind("FailoverService"))
+	jobCtx := action.ContextWithOwnerRef(ctx, owner)
 	allResults := append(fs.Status.Transition.PreActionResults, fs.Status.Transition.PostActionResults...)
 	for _, result := range allResults {
 		if result.JobName != "" {
-			if err := r.ActionExecutor.Cleanup(ctx, result.JobName, fs.Namespace); err != nil {
+			if err := r.ActionExecutor.Cleanup(jobCtx, result.JobName, fs.Namespace, result.JobCluster); err != nil {
 				log.Error(err, "Failed to cleanup job", "job", result.JobName)
 			}
 		}
@@ -1667,9 +1680,14 @@ func NewReconcilerFromEnv(c client.Client, scheme *runtime.Scheme) (*FailoverSer
 	waitReadyExec := &action.WaitReadyExecutor{Client: c}
 	helpersImage := os.Getenv("KFM_HELPERS_IMAGE")
 
+	jobCluster := failoverv1alpha1.OperationTargetPrimary
+	if clusterRole == roleFailover {
+		jobCluster = failoverv1alpha1.OperationTargetFailover
+	}
+	jobExecutor := &action.JobExecutor{Client: c, LocalCluster: jobCluster, HelpersImage: helpersImage}
 	actionExecutor := &action.MultiExecutor{
 		HTTP: &action.HTTPExecutor{},
-		Job:  &action.JobExecutor{Client: c, HelpersImage: helpersImage},
+		Job:  jobExecutor,
 		Scale: &action.ScaleExecutor{
 			Client:    c,
 			WaitReady: waitReadyExec,
@@ -1694,6 +1712,7 @@ func NewReconcilerFromEnv(c client.Client, scheme *runtime.Scheme) (*FailoverSer
 			SecretNamespace: secretNamespace,
 		}
 		reconciler.AliasPeer = provider
+		jobExecutor.Peer = provider
 		disableSync, _ := strconv.ParseBool(os.Getenv("REMOTE_SYNC_DISABLED"))
 		if !disableSync {
 			reconciler.Syncer = &remotecluster.Syncer{ClientProvider: provider, ClusterID: clusterID}

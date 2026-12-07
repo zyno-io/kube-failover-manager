@@ -20,6 +20,20 @@ import (
 const maxJobNameLen = 63
 const maxLabelValueLen = 63
 const enabledLabelValue = "true"
+const jobOwnerUIDAnnotation = "kfm.zyno.io/owner-uid"
+
+// JobBelongsTo verifies ownership for both local and peer Jobs.
+func JobBelongsTo(job *batchv1.Job, owner *metav1.OwnerReference, peer bool) bool {
+	if owner == nil || !job.DeletionTimestamp.IsZero() {
+		return false
+	}
+	if peer {
+		return owner.UID != "" && job.Annotations[jobOwnerUIDAnnotation] == string(owner.UID)
+	}
+	actual := metav1.GetControllerOf(job)
+	return actual != nil && actual.UID == owner.UID && actual.Name == owner.Name &&
+		actual.Kind == owner.Kind && actual.APIVersion == owner.APIVersion
+}
 
 type jobOwnerVerificationKey struct{}
 type jobEnvironmentKey struct{}
@@ -42,6 +56,8 @@ const (
 // JobExecutor executes Job-based actions.
 type JobExecutor struct {
 	Client       client.Client
+	LocalCluster string
+	Peer         RemoteClientProvider
 	HelpersImage string
 }
 
@@ -70,13 +86,40 @@ func truncateLabel(v string) string {
 	return v[:maxLabelValueLen-9] + "-" + suffix
 }
 
+func (e *JobExecutor) clientFor(ctx context.Context, cluster string) (client.Client, bool, error) {
+	switch cluster {
+	case failoverv1alpha1.OperationTargetPrimary, failoverv1alpha1.OperationTargetFailover:
+	default:
+		return nil, false, fmt.Errorf("job.cluster must be Primary or Failover")
+	}
+	if cluster == e.LocalCluster {
+		return e.Client, false, nil
+	}
+	if e.Peer == nil {
+		return nil, false, fmt.Errorf("peer API access for Jobs on %s is not configured", cluster)
+	}
+	peer, err := e.Peer.GetClient(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("getting Job client for %s: %w", cluster, err)
+	}
+	return peer, true, nil
+}
+
 func (e *JobExecutor) Execute(ctx context.Context, action *failoverv1alpha1.FailoverAction, namespace string, namePrefix string, actionIndex int) (*Result, error) {
 	name := jobName(namePrefix, actionIndex)
 	spec := action.Job
+	kube, peer, err := e.clientFor(ctx, spec.Cluster)
+	if err != nil {
+		return nil, err
+	}
+	owner := OwnerRefFromContext(ctx)
+	if peer && (owner == nil || owner.UID == "") {
+		return nil, fmt.Errorf("peer Job %s requires a profile UID", name)
+	}
 
 	// Check if Job already exists (idempotent)
 	existing := &batchv1.Job{}
-	err := e.Client.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, existing)
+	err = kube.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, existing)
 	if err != nil && !errors.IsNotFound(err) {
 		return nil, fmt.Errorf("checking job %s: %w", name, err)
 	}
@@ -92,23 +135,25 @@ func (e *JobExecutor) Execute(ctx context.Context, action *failoverv1alpha1.Fail
 			return nil, err
 		}
 		injected, _ := ctx.Value(jobEnvironmentKey{}).([]failoverv1alpha1.EnvVar)
-		job := e.buildJob(name, namespace, spec, append(env, injected...), namePrefix, OwnerRefFromContext(ctx))
-		if err := e.Client.Create(ctx, job); err != nil {
+		job := e.buildJob(name, namespace, spec, append(env, injected...), namePrefix, owner)
+		if peer {
+			// Kubernetes only supports owner references within the same cluster.
+			job.OwnerReferences = nil
+			job.Annotations = map[string]string{jobOwnerUIDAnnotation: string(owner.UID)}
+		}
+		if err := kube.Create(ctx, job); err != nil {
 			return nil, fmt.Errorf("creating job %s: %w", name, err)
 		}
-		return &Result{Completed: false, JobName: name, Message: "Job created"}, nil
+		return &Result{Completed: false, JobName: name, JobCluster: spec.Cluster, Message: "Job created"}, nil
 	}
 
-	// Job exists — check status
-	if required, _ := ctx.Value(jobOwnerVerificationKey{}).(bool); required {
-		owner := OwnerRefFromContext(ctx)
-		actual := metav1.GetControllerOf(existing)
-		if owner == nil || actual == nil || actual.UID != owner.UID || actual.Name != owner.Name ||
-			actual.Kind != owner.Kind || actual.APIVersion != owner.APIVersion || !existing.DeletionTimestamp.IsZero() {
-			return nil, fmt.Errorf("job %s is not controlled by the expected owner", name)
-		}
+	required, _ := ctx.Value(jobOwnerVerificationKey{}).(bool)
+	if (peer || required) && !JobBelongsTo(existing, owner, peer) {
+		return nil, fmt.Errorf("job %s is not controlled by the expected owner", name)
 	}
-	return e.checkJobStatus(existing, name), nil
+	result := e.checkJobStatus(existing, name)
+	result.JobCluster = spec.Cluster
+	return result, nil
 }
 
 func (e *JobExecutor) checkJobStatus(job *batchv1.Job, name string) *Result {
@@ -267,9 +312,17 @@ func fileKeys(keys []failoverv1alpha1.JobFileKey) []corev1.KeyToPath {
 }
 
 // Cleanup deletes the Job and its pods.
-func (e *JobExecutor) Cleanup(ctx context.Context, name string, namespace string) error {
+func (e *JobExecutor) Cleanup(ctx context.Context, name, namespace, cluster string) error {
+	if cluster == "" {
+		// Job results recorded before placement was added were always local.
+		cluster = e.LocalCluster
+	}
+	kube, peer, err := e.clientFor(ctx, cluster)
+	if err != nil {
+		return err
+	}
 	job := &batchv1.Job{}
-	err := e.Client.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, job)
+	err = kube.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, job)
 	if errors.IsNotFound(err) {
 		return nil
 	}
@@ -277,8 +330,12 @@ func (e *JobExecutor) Cleanup(ctx context.Context, name string, namespace string
 		return fmt.Errorf("getting job for cleanup: %w", err)
 	}
 
+	if peer && !JobBelongsTo(job, OwnerRefFromContext(ctx), true) {
+		return fmt.Errorf("peer job %s is not controlled by the expected owner", name)
+	}
 	propagation := metav1.DeletePropagationBackground
-	return e.Client.Delete(ctx, job, &client.DeleteOptions{
+	return kube.Delete(ctx, job, &client.DeleteOptions{
 		PropagationPolicy: &propagation,
+		Preconditions:     &metav1.Preconditions{UID: &job.UID},
 	})
 }

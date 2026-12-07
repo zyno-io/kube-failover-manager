@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -136,6 +137,15 @@ func (r *FailoverServiceReconciler) ValidateOperationProfile(fs *failoverv1alpha
 		hooks := r.getTransitionHooks(fs, direction)
 		if err := validateOperationHooks(hooks, fs.Spec.ExternalPublication); err != nil {
 			return invalidProfileReason, err.Error()
+		}
+		if r.ActionExecutor != nil && r.AliasPeer == nil {
+			for _, steps := range [][]failoverv1alpha1.FailoverAction{hooks.PreActions, hooks.PostActions} {
+				for _, step := range steps {
+					if step.Job != nil && !strings.EqualFold(step.Job.Cluster, r.ClusterRole) {
+						return invalidProfileReason, fmt.Sprintf("action %q requires peer API access for Jobs on %s", step.Name, step.Job.Cluster)
+					}
+				}
+			}
 		}
 		if usesJobTemplate(hooks) {
 			if r.ClusterRole != roleFailover {

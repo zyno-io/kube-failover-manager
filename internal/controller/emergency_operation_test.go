@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	failover "github.com/zyno-io/k8s-failover-manager/api/v1alpha1"
+	"github.com/zyno-io/k8s-failover-manager/internal/action"
 )
 
 type emergencyAliasPeer struct {
@@ -34,7 +35,7 @@ func (p *emergencyAliasPeer) GetClient(context.Context) (client.Client, error) {
 
 var _ = Describe("Emergency operations", func() {
 	It("requires source-independent publication at the target site", func() {
-		job := failover.JobAction{Image: "emergency:1"}
+		job := failover.JobAction{Cluster: failover.OperationTargetFailover, Image: "emergency:1"}
 		fs := &failover.FailoverService{Spec: failover.FailoverServiceSpec{
 			Emergency: &failover.EmergencyWorkflow{
 				Targets:     []string{failover.OperationTargetFailover},
@@ -46,6 +47,9 @@ var _ = Describe("Emergency operations", func() {
 
 		r.ClusterRole = roleFailover
 		Expect(r.validateEmergencyProfile(fs, directionFailover)).To(Succeed())
+		fs.Spec.Emergency.FenceSource.Cluster = failover.OperationTargetPrimary
+		Expect(r.validateEmergencyProfile(fs, directionFailover)).To(MatchError(ContainSubstring("job.cluster: Failover")))
+		fs.Spec.Emergency.FenceSource.Cluster = failover.OperationTargetFailover
 		fs.Spec.Aliases = []failover.ExternalNameAlias{{Cluster: failover.AliasPeer}}
 		Expect(r.validateEmergencyProfile(fs, directionFailover)).To(MatchError(ContainSubstring("local aliases at the target site")))
 		fs.Spec.Aliases = append(fs.Spec.Aliases, failover.ExternalNameAlias{Cluster: string(aliasLocal)})
@@ -71,7 +75,7 @@ var _ = Describe("Emergency operations", func() {
 
 		target := failover.ClusterTarget{PrimaryModeAddress: primary, FailoverModeAddress: standby}
 		jobTemplate := func(image string) failover.JobAction {
-			return failover.JobAction{Image: image}
+			return failover.JobAction{Cluster: failover.OperationTargetFailover, Image: image}
 		}
 		fs := &failover.FailoverService{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: key.Namespace},
@@ -98,6 +102,7 @@ var _ = Describe("Emergency operations", func() {
 		newCoordinator := func() *FailoverServiceReconciler {
 			r := newTestReconciler()
 			r.ClusterRole = roleFailover
+			r.ActionExecutor.Job.(*action.JobExecutor).LocalCluster = failover.OperationTargetFailover
 			r.AliasPeer = peer
 			return r
 		}

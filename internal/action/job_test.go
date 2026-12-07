@@ -8,6 +8,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -28,6 +29,7 @@ func TestJobExecutor_MountPersistentClaims(t *testing.T) {
 	uid := int64(65532)
 	executor := &JobExecutor{}
 	action := &failoverv1alpha1.JobAction{
+		Cluster:   failoverv1alpha1.OperationTargetPrimary,
 		Image:     "alpine",
 		RunAsUser: &uid,
 		FileMounts: []failoverv1alpha1.JobFileMount{
@@ -62,11 +64,12 @@ func TestJobExecutor_MountPersistentClaims(t *testing.T) {
 
 func TestJobExecutor_Create(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(jobScheme()).Build()
-	executor := &JobExecutor{Client: c}
+	executor := &JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}
 
 	action := &failoverv1alpha1.FailoverAction{
 		Name: "test-job",
 		Job: &failoverv1alpha1.JobAction{
+			Cluster: failoverv1alpha1.OperationTargetPrimary,
 			Image:   "alpine:latest",
 			Command: []string{"echo", "hello"},
 		},
@@ -104,11 +107,11 @@ func TestJobExecutor_Running(t *testing.T) {
 	}
 
 	c := fake.NewClientBuilder().WithScheme(jobScheme()).WithObjects(existingJob).Build()
-	executor := &JobExecutor{Client: c}
+	executor := &JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}
 
 	action := &failoverv1alpha1.FailoverAction{
 		Name: "test-job",
-		Job:  &failoverv1alpha1.JobAction{Image: "alpine"},
+		Job:  &failoverv1alpha1.JobAction{Cluster: failoverv1alpha1.OperationTargetPrimary, Image: "alpine"},
 	}
 
 	result, err := executor.Execute(context.Background(), action, "default", "test-fs", 0)
@@ -132,11 +135,11 @@ func TestJobExecutor_Succeeded(t *testing.T) {
 	}
 
 	c := fake.NewClientBuilder().WithScheme(jobScheme()).WithObjects(existingJob).Build()
-	executor := &JobExecutor{Client: c}
+	executor := &JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}
 
 	action := &failoverv1alpha1.FailoverAction{
 		Name: "test-job",
-		Job:  &failoverv1alpha1.JobAction{Image: "alpine"},
+		Job:  &failoverv1alpha1.JobAction{Cluster: failoverv1alpha1.OperationTargetPrimary, Image: "alpine"},
 	}
 
 	result, err := executor.Execute(context.Background(), action, "default", "test-fs", 0)
@@ -163,11 +166,11 @@ func TestJobExecutor_Failed(t *testing.T) {
 	}
 
 	c := fake.NewClientBuilder().WithScheme(jobScheme()).WithObjects(existingJob).Build()
-	executor := &JobExecutor{Client: c}
+	executor := &JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}
 
 	action := &failoverv1alpha1.FailoverAction{
 		Name: "test-job",
-		Job:  &failoverv1alpha1.JobAction{Image: "alpine"},
+		Job:  &failoverv1alpha1.JobAction{Cluster: failoverv1alpha1.OperationTargetPrimary, Image: "alpine"},
 	}
 
 	result, err := executor.Execute(context.Background(), action, "default", "test-fs", 0)
@@ -184,14 +187,15 @@ func TestJobExecutor_Failed(t *testing.T) {
 
 func TestJobExecutor_Script(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(jobScheme()).Build()
-	executor := &JobExecutor{Client: c}
+	executor := &JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}
 
 	script := "echo hello && sleep 1"
 	action := &failoverv1alpha1.FailoverAction{
 		Name: "script-job",
 		Job: &failoverv1alpha1.JobAction{
-			Image:  "alpine:latest",
-			Script: &script,
+			Cluster: failoverv1alpha1.OperationTargetPrimary,
+			Image:   "alpine:latest",
+			Script:  &script,
 		},
 	}
 
@@ -214,13 +218,14 @@ func TestJobExecutor_Script(t *testing.T) {
 
 func TestJobExecutor_ServiceAccountAndRetries(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(jobScheme()).Build()
-	executor := &JobExecutor{Client: c}
+	executor := &JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}
 
 	retries := int32(3)
 	deadline := int64(120)
 	action := &failoverv1alpha1.FailoverAction{
 		Name: "test-job",
 		Job: &failoverv1alpha1.JobAction{
+			Cluster:               failoverv1alpha1.OperationTargetPrimary,
 			Image:                 "alpine",
 			ServiceAccountName:    "my-sa",
 			MaxRetries:            &retries,
@@ -257,9 +262,9 @@ func TestJobExecutor_Cleanup(t *testing.T) {
 	}
 
 	c := fake.NewClientBuilder().WithScheme(jobScheme()).WithObjects(existingJob).Build()
-	executor := &JobExecutor{Client: c}
+	executor := &JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}
 
-	err := executor.Cleanup(context.Background(), "test-fs-action-0", "default")
+	err := executor.Cleanup(context.Background(), "test-fs-action-0", "default", "")
 	if err != nil {
 		t.Fatalf("cleanup error: %v", err)
 	}
@@ -274,10 +279,11 @@ func TestJobExecutor_Cleanup(t *testing.T) {
 
 func TestJobExecutor_ProjectsJobInputs(t *testing.T) {
 	kube := fake.NewClientBuilder().WithScheme(jobScheme()).Build()
-	executor := &JobExecutor{Client: kube}
+	executor := &JobExecutor{Client: kube, LocalCluster: failoverv1alpha1.OperationTargetPrimary}
 	automount := false
 	uid := int64(65532)
 	action := &failoverv1alpha1.FailoverAction{Job: &failoverv1alpha1.JobAction{
+		Cluster:                      failoverv1alpha1.OperationTargetPrimary,
 		Image:                        "example/image:version",
 		Command:                      []string{"/bin/tool"},
 		Args:                         []string{"--config", "target.json"},
@@ -334,9 +340,9 @@ func TestJobExecutor_ProjectsJobInputs(t *testing.T) {
 
 func TestJobExecutor_Cleanup_NotFound(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(jobScheme()).Build()
-	executor := &JobExecutor{Client: c}
+	executor := &JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}
 
-	err := executor.Cleanup(context.Background(), "nonexistent", "default")
+	err := executor.Cleanup(context.Background(), "nonexistent", "default", "")
 	if err != nil {
 		t.Fatalf("expected no error for missing job, got: %v", err)
 	}
@@ -389,13 +395,14 @@ func TestJobName_DeterministicHash(t *testing.T) {
 
 func TestJobExecutor_EnvVars(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(jobScheme()).Build()
-	executor := &JobExecutor{Client: c}
+	executor := &JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}
 
 	action := &failoverv1alpha1.FailoverAction{
 		Name: "env-job",
 		Job: &failoverv1alpha1.JobAction{
-			Image: "alpine",
-			Env:   jobTestEnv(`{"FOO":"bar","BAZ":"qux"}`),
+			Cluster: failoverv1alpha1.OperationTargetPrimary,
+			Image:   "alpine",
+			Env:     jobTestEnv(`{"FOO":"bar","BAZ":"qux"}`),
 		},
 	}
 
@@ -429,8 +436,9 @@ func jobTestEnv(raw string) *apiextensionsv1.JSON {
 func TestJobExecutor_BuiltInSQLVerificationUsesOperationDirection(t *testing.T) {
 	kube := fake.NewClientBuilder().WithScheme(jobScheme()).Build()
 	image := "ghcr.io/zyno-io/kube-failover-manager-helpers:release"
-	executor := &JobExecutor{Client: kube, HelpersImage: image}
+	executor := &JobExecutor{Client: kube, LocalCluster: failoverv1alpha1.OperationTargetFailover, HelpersImage: image}
 	step := &failoverv1alpha1.FailoverAction{Job: &failoverv1alpha1.JobAction{
+		Cluster:  failoverv1alpha1.OperationTargetFailover,
 		Template: "postgres/verify", ServiceAccountName: "handoff", RunbookConfigMap: "sites", AccessSecret: "access",
 	}}
 	ctx := ContextWithTransitionDirection(t.Context(), "failback")
@@ -465,11 +473,11 @@ func TestJobExecutor_OwnerRef(t *testing.T) {
 		Name:       "test-fs",
 		UID:        "test-uid",
 	}
-	executor := &JobExecutor{Client: c}
+	executor := &JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}
 
 	action := &failoverv1alpha1.FailoverAction{
 		Name: "owner-job",
-		Job:  &failoverv1alpha1.JobAction{Image: "alpine"},
+		Job:  &failoverv1alpha1.JobAction{Cluster: failoverv1alpha1.OperationTargetPrimary, Image: "alpine"},
 	}
 
 	ctx := ContextWithOwnerRef(context.Background(), ownerRef)
@@ -494,12 +502,12 @@ func TestJobExecutor_OwnerRef(t *testing.T) {
 
 func TestJobExecutor_LongOwnerLabel(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(jobScheme()).Build()
-	executor := &JobExecutor{Client: c}
+	executor := &JobExecutor{Client: c, LocalCluster: failoverv1alpha1.OperationTargetPrimary}
 
 	longPrefix := strings.Repeat("z", 80)
 	action := &failoverv1alpha1.FailoverAction{
 		Name: "label-job",
-		Job:  &failoverv1alpha1.JobAction{Image: "alpine"},
+		Job:  &failoverv1alpha1.JobAction{Cluster: failoverv1alpha1.OperationTargetPrimary, Image: "alpine"},
 	}
 
 	_, err := executor.Execute(context.Background(), action, "default", longPrefix, 0)
@@ -553,5 +561,56 @@ func assertRestrictedJob(t *testing.T, pod corev1.PodSpec, uid int64) {
 		*security.AllowPrivilegeEscalation || security.Capabilities == nil ||
 		len(security.Capabilities.Drop) != 1 || security.Capabilities.Drop[0] != "ALL" {
 		t.Fatal("Job container did not restrict privileges and drop capabilities")
+	}
+}
+
+func TestJobExecutor_ExplicitPeerPlacementAndCleanup(t *testing.T) {
+	ctx := ContextWithOwnerRef(t.Context(), &metav1.OwnerReference{
+		APIVersion: failoverv1alpha1.GroupVersion.String(), Kind: "FailoverService",
+		Name: "verify", UID: "profile-uid", Controller: new(true),
+	})
+	for _, pair := range [][2]string{
+		{failoverv1alpha1.OperationTargetFailover, failoverv1alpha1.OperationTargetPrimary},
+		{failoverv1alpha1.OperationTargetPrimary, failoverv1alpha1.OperationTargetFailover},
+	} {
+		t.Run(pair[1], func(t *testing.T) {
+			local := fake.NewClientBuilder().WithScheme(jobScheme()).Build()
+			peer := fake.NewClientBuilder().WithScheme(jobScheme()).WithStatusSubresource(&batchv1.Job{}).Build()
+			executor := &JobExecutor{Client: local, LocalCluster: pair[0], Peer: &fakeRemoteClientProvider{client: peer}}
+			step := &failoverv1alpha1.FailoverAction{Job: &failoverv1alpha1.JobAction{Cluster: pair[1], Image: "verify:1"}}
+			result, err := executor.Execute(ctx, step, "db", "verify", 0)
+			if err != nil || result.JobCluster != pair[1] || result.Completed {
+				t.Fatalf("creating peer Job: result=%+v, error=%v", result, err)
+			}
+			key := types.NamespacedName{Namespace: "db", Name: result.JobName}
+			if err := local.Get(ctx, key, &batchv1.Job{}); !apierrors.IsNotFound(err) {
+				t.Fatalf("found an unintended Job on the coordinator: %v", err)
+			}
+			job := &batchv1.Job{}
+			if err := peer.Get(ctx, key, job); err != nil {
+				t.Fatal(err)
+			}
+			if len(job.OwnerReferences) != 0 || !JobBelongsTo(job, OwnerRefFromContext(ctx), true) {
+				t.Fatalf("unexpected peer ownership on %+v", job.ObjectMeta)
+			}
+			job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+			if err := peer.Status().Update(ctx, job); err != nil {
+				t.Fatal(err)
+			}
+			result, err = executor.Execute(ctx, step, "db", "verify", 0)
+			if err != nil || !result.Completed || !result.Succeeded || result.JobCluster != pair[1] {
+				t.Fatalf("reading peer Job: result=%+v, error=%v", result, err)
+			}
+			wrong := ContextWithOwnerRef(ctx, &metav1.OwnerReference{UID: "another-profile"})
+			if err := executor.Cleanup(wrong, key.Name, key.Namespace, pair[1]); err == nil {
+				t.Fatal("cleanup accepted a different profile UID")
+			}
+			if err := executor.Cleanup(ctx, key.Name, key.Namespace, pair[1]); err != nil {
+				t.Fatal(err)
+			}
+			if err := peer.Get(ctx, key, &batchv1.Job{}); !apierrors.IsNotFound(err) {
+				t.Fatalf("peer Job still exists after cleanup: %v", err)
+			}
+		})
 	}
 }

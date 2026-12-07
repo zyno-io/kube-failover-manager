@@ -81,7 +81,14 @@ func (r *FailoverServiceReconciler) validateEmergencyProfile(fs *failover.Failov
 	if len(fs.Spec.Aliases) > 0 && !hasAliasScope(fs.Spec.Aliases, aliasLocal) {
 		return fmt.Errorf("emergency recovery requires local aliases at the target site")
 	}
+	target := failover.OperationTargetPrimary
+	if direction == directionFailover {
+		target = failover.OperationTargetFailover
+	}
 	for _, step := range emergencyHooks(workflow).PreActions {
+		if step.Job.Cluster != target {
+			return fmt.Errorf("emergency action %s requires job.cluster: %s", step.Name, target)
+		}
 		if step.Job.Template != "" || step.Job.Image == "" {
 			return fmt.Errorf("emergency action %s requires an explicit recovery Job image", step.Name)
 		}

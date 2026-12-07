@@ -25,14 +25,17 @@ follow the latest output while the operation remains active. The console
 service account needs `get` on Jobs, `get` and `list` on Pods, and `get` on
 `pods/log` in the configured profile namespaces. The API checks the
 operation, Job owner, Pod owner, and container before returning logs.
+Set `KFM_PEER_JOB_KUBECONFIG` to a mounted read-only kubeconfig path
+when the console also needs to inspect Jobs on the other site.
+Grant the same read permissions there only in the intended namespaces.
 
 For history, ship action logs to a Loki server with the desired retention.
 The [Alloy example](https://github.com/zyno-io/kube-failover-manager/blob/main/examples/action-logs/config.alloy) selects Pods
 marked `kfm.zyno.io/action-job=true` and copies Kubernetes' Job name label
-to `kfm_action_job`. Run a collector in the coordinator cluster with
+to `kfm_action_job`. Run a collector in each cluster that hosts action Jobs with
 `get`, `list`, and `watch` on Pods and `get` on `pods/log` in the
 configured namespaces. Set `KFM_ACTION_NAMESPACES` to the comma-separated
-namespace list and `CLUSTER_ID` to the same value as the console. Set
+namespace list and `CLUSTER_ID` to the site's ID used by the console. Set
 `KFM_LOKI_PUSH_URL` and supply the TLS trust bundle and optional client
 identity through the example's file environment variables.
 

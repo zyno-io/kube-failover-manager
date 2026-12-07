@@ -66,7 +66,9 @@ Exactly one of `http`, `job`, `scale`, or `waitReady` must be set.
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
-| `image` | `string` | Yes | — | Container image. |
+| `cluster` | `Primary\|Failover` | Yes | — | Site where Kubernetes creates the Job. |
+| `image` | `string` | One of image or template | — | Container image. |
+| `template` | `string` | One of image or template | — | Built-in Job template. |
 | `command` | `[]string` | No | — | Command array. If both `command` and `script` are set, `script` takes precedence. |
 | `script` | `string` | No | — | Shell script (wrapped in `/bin/sh -c`). Takes precedence over `command` if both are set. |
 | `env` | `[]EnvVar` | No | `[]` | Up to 1,024 environment variables. Set a literal `value` or use `valueFrom` to select a Secret or ConfigMap key. |
@@ -231,6 +233,7 @@ spec:
       preActions:
         - name: promote-replica
           job:
+            cluster: Failover
             image: "mysql:8.0"
             serviceAccountName: mysql-admin
             script: |

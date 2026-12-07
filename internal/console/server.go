@@ -38,31 +38,35 @@ type Identity struct {
 }
 
 type Config struct {
-	OpenPodLogs    PodLogReader
-	GrafanaURL     string
-	GrafanaLokiUID string
-	Kube           client.Client
-	Authenticate   func(context.Context, string) (Identity, error)
-	Origin         string
-	ClusterID      string
-	ClusterRole    string
-	Environment    string
-	Profiles       map[client.ObjectKey]string
-	SiteIDs        map[string]string
-	Readiness      map[client.ObjectKey]map[string]EndpointCheck
+	OpenPodLogs     PodLogReader
+	PeerJobKube     client.Client
+	OpenPeerJobLogs PodLogReader
+	GrafanaURL      string
+	GrafanaLokiUID  string
+	Kube            client.Client
+	Authenticate    func(context.Context, string) (Identity, error)
+	Origin          string
+	ClusterID       string
+	ClusterRole     string
+	Environment     string
+	Profiles        map[client.ObjectKey]string
+	SiteIDs         map[string]string
+	Readiness       map[client.ObjectKey]map[string]EndpointCheck
 }
 
 type Server struct {
-	openPodLogs  PodLogReader
-	grafana      *grafanaLogs
-	kube         client.Client
-	authenticate func(context.Context, string) (Identity, error)
-	origin       string
-	environment  string
-	coordinator  controller.FailoverServiceReconciler
-	profiles     map[client.ObjectKey]string
-	siteIDs      map[string]string
-	readiness    map[client.ObjectKey]map[string]EndpointCheck
+	openPodLogs     PodLogReader
+	peerJobKube     client.Client
+	openPeerJobLogs PodLogReader
+	grafana         *grafanaLogs
+	kube            client.Client
+	authenticate    func(context.Context, string) (Identity, error)
+	origin          string
+	environment     string
+	coordinator     controller.FailoverServiceReconciler
+	profiles        map[client.ObjectKey]string
+	siteIDs         map[string]string
+	readiness       map[client.ObjectKey]map[string]EndpointCheck
 }
 
 func New(cfg Config) (*Server, error) {
@@ -74,12 +78,13 @@ func New(cfg Config) (*Server, error) {
 		(cfg.ClusterRole != "primary" && cfg.ClusterRole != "failover") {
 		return nil, fmt.Errorf("console requires an authenticated coordinator and explicit profiles")
 	}
-	grafana, err := newGrafanaLogs(cfg.GrafanaURL, cfg.GrafanaLokiUID, cfg.ClusterID)
+	grafana, err := newGrafanaLogs(cfg.GrafanaURL, cfg.GrafanaLokiUID)
 	if err != nil {
 		return nil, err
 	}
 	return &Server{
 		openPodLogs: cfg.OpenPodLogs, grafana: grafana,
+		peerJobKube: cfg.PeerJobKube, openPeerJobLogs: cfg.OpenPeerJobLogs,
 		kube: cfg.Kube, authenticate: cfg.Authenticate, origin: cfg.Origin, environment: cfg.Environment,
 		coordinator: controller.FailoverServiceReconciler{ClusterID: cfg.ClusterID, ClusterRole: cfg.ClusterRole},
 		profiles:    cfg.Profiles, siteIDs: cfg.SiteIDs, readiness: cfg.Readiness,

@@ -114,6 +114,11 @@ type HTTPAction struct {
 // JobAction defines a Kubernetes Job to run.
 // +kubebuilder:validation:XValidation:rule="has(self.template) != has(self.image)",message="provide exactly one Job template or image"
 type JobAction struct {
+	// cluster is the site where the Job and its Pods run.
+	// +required
+	// +kubebuilder:validation:Enum=Primary;Failover
+	Cluster string `json:"cluster"`
+
 	// template selects a built-in Job from the controller's configured helpers image.
 	// +optional
 	// +kubebuilder:validation:Enum="postgres/handoff";"postgres/verify";"pxc/handoff";"pxc/verify"
@@ -573,6 +578,11 @@ type ActionResult struct {
 	// jobName is the name of the Job created for job-type actions.
 	// +optional
 	JobName string `json:"jobName,omitempty"`
+
+	// jobCluster is the site where this Job ran.
+	// +optional
+	// +kubebuilder:validation:Enum=Primary;Failover
+	JobCluster string `json:"jobCluster,omitempty"`
 
 	// retryCount tracks how many transient errors have occurred for this action.
 	// +optional

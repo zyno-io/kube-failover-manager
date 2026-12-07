@@ -195,6 +195,12 @@ spec:
                       description: completedAt is when this action finished.
                       format: date-time
                       type: string
+                    jobCluster:
+                      description: jobCluster is the site where this Job ran.
+                      enum:
+                      - Primary
+                      - Failover
+                      type: string
                     jobName:
                       description: jobName is the name of the Job created for job-type
                         actions.
@@ -230,6 +236,12 @@ spec:
                     completedAt:
                       description: completedAt is when this action finished.
                       format: date-time
+                      type: string
+                    jobCluster:
+                      description: jobCluster is the site where this Job ran.
+                      enum:
+                      - Primary
+                      - Failover
                       type: string
                     jobName:
                       description: jobName is the name of the Job created for job-type
