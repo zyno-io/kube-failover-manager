@@ -1,5 +1,6 @@
 import base64
 import json
+import subprocess
 import unittest
 from unittest.mock import MagicMock, call, patch
 
@@ -54,10 +55,11 @@ class DatabaseHandoffTests(unittest.TestCase):
             "latestCheckpointTimelineID": 1, "databaseSystemIdentifier": "456",
             "latestCheckpointREDOLocation": "0/110",
         }).encode()).decode()
-        primary.owner.return_value = {
-            "metadata": {"uid": "a"}, "spec": {"replica": {"primary": "pg-fo"}},
+        demoted = {
+            "metadata": {"uid": "a"}, "spec": {"replica": {"primary": "pg-fo", "source": "pg-fo"}},
             "status": {"demotionToken": token},
         }
+        primary.owner.side_effect = [start, demoted]
 
         def read(site):
             if site is primary:
@@ -87,10 +89,11 @@ class DatabaseHandoffTests(unittest.TestCase):
             "latestCheckpointTimelineID": 1, "databaseSystemIdentifier": "123",
             "latestCheckpointREDOLocation": "0/110",
         }).encode()).decode()
-        primary.owner.return_value = {
-            "metadata": {"uid": "a"}, "spec": {"replica": {"primary": "pg-fo"}},
+        demoted = {
+            "metadata": {"uid": "a"}, "spec": {"replica": {"primary": "pg-fo", "source": "pg-fo"}},
             "status": {"demotionToken": token},
         }
+        primary.owner.side_effect = [start, demoted]
         standby.owner.return_value = replica
         promoted_role = {"primary": "pg-fo", "source": "pg-pri", "promotionToken": token}
         promoted = dict(replica, spec={"replica": promoted_role})
@@ -111,6 +114,47 @@ class DatabaseHandoffTests(unittest.TestCase):
         query.assert_called_once_with(primary, "pg-pri-0", "SELECT pg_switch_wal()")
         primary.publish_role.assert_called_once_with("postgres", {"primary": "pg-fo", "source": "pg-fo"})
         standby.publish_role.assert_called_once_with("postgres", promoted_role)
+
+    def test_pg_rehearsal_restarts_with_saved_token_while_peer_is_unreachable(self):
+        source = MagicMock(key="pri")
+        standby = MagicMock(key="fo")
+        record = {"operation": "op1", "token": "saved-token", "sourceAPIUnreachable": True}
+        with (patch.object(handoff, "pg_checkpoint", return_value=(record, {})),
+              patch.object(handoff, "pg_validate_token") as validate,
+              patch.object(handoff, "pg_promote") as promote,
+              patch.object(handoff, "pg_role", return_value=({}, "pri", {"recovery": True})),
+              patch.object(handoff, "pg_save_checkpoint") as save):
+            handoff.pg_rehearse_api_loss(source, standby, "op1")
+        source.check_identity.assert_not_called()
+        source.publish_role.assert_not_called()
+        validate.assert_called_once_with(record, "saved-token")
+        promote.assert_called_once_with(standby, record, "saved-token")
+        save.assert_called_once_with(standby, dict(record, complete=True), record)
+
+    def test_pg_rehearsal_cannot_replace_pending_operation(self):
+        source = MagicMock(key="pri")
+        standby = MagicMock(key="fo")
+        with patch.object(handoff, "pg_checkpoint", return_value=({"operation": "op1"}, {})):
+            with self.assertRaisesRegex(RuntimeError, "another PostgreSQL rehearsal is pending"):
+                handoff.pg_rehearse_api_loss(source, standby, "op2")
+        source.check_identity.assert_not_called()
+
+    def test_pg_rehearsal_requires_arming_and_a_timeout(self):
+        source = MagicMock()
+        standby = MagicMock()
+        record = {"operation": "op1"}
+        annotations = {handoff.PG_API_LOSS_ARMED_ANNOTATION: "another"}
+        values = {"metadata": {"annotations": annotations}}
+        with patch.object(handoff, "pg_checkpoint", return_value=(record, values)):
+            self.assertFalse(handoff.pg_rehearsal_armed(source, standby, record))
+            source.check_identity.assert_not_called()
+            annotations[handoff.PG_API_LOSS_ARMED_ANNOTATION] = "op1"
+            self.assertFalse(handoff.pg_rehearsal_armed(source, standby, record))
+            source.check_identity.side_effect = handoff.CommandFailed("forbidden")
+            with self.assertRaises(handoff.CommandFailed):
+                handoff.pg_rehearsal_armed(source, standby, record)
+            source.check_identity.side_effect = subprocess.TimeoutExpired("kubectl", 4)
+            self.assertTrue(handoff.pg_rehearsal_armed(source, standby, record))
 
     def test_pg_reverse_replay_refreshes_the_replica_checkpoint(self):
         source = MagicMock(config={"postgres": {"witnessDatabase": "pg_handoff_probe"}})

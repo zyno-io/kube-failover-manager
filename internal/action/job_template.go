@@ -52,6 +52,9 @@ func validateJobTemplate(spec *failover.JobAction, env []failover.EnvVar) error 
 		if item.Name == "SOURCE" || item.Name == "TARGET" {
 			return fmt.Errorf("the Job template derives SOURCE and TARGET from the operation")
 		}
+		if spec.Template == "postgres/handoff" && item.Name == "KFM_OPERATION_TOKEN" {
+			return fmt.Errorf("the PostgreSQL Job template derives KFM_OPERATION_TOKEN from the operation")
+		}
 	}
 	return nil
 }
