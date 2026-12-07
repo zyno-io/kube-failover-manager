@@ -244,6 +244,7 @@ spec:
                         x-kubernetes-list-type: map
                       image:
                         description: image is the container image to use.
+                        minLength: 1
                         type: string
                       maxRetries:
                         description: maxRetries maps to Job backoffLimit. Defaults
@@ -293,16 +294,8 @@ spec:
                         type: string
                     type: object
                     x-kubernetes-validations:
-                    - message: provide a template or an explicit image and command
-                        configuration
-                      rule: 'has(self.template) ? !has(self.image) && !has(self.command)
-                        && !has(self.args) && !has(self.script) : has(self.image)
-                        && size(self.image) > 0'
-                    - message: SQL templates require runbookConfigMap, accessSecret
-                        and serviceAccountName
-                      rule: 'has(self.template) ? has(self.runbookConfigMap) && has(self.accessSecret)
-                        && has(self.serviceAccountName) && size(self.serviceAccountName)
-                        > 0 : !has(self.runbookConfigMap) && !has(self.accessSecret)'
+                    - message: provide exactly one Job template or image
+                      rule: has(self.template) != has(self.image)
                   promoteTarget:
                     description: promoteTarget confirms the approved recovery point
                       and source fence before promoting.
@@ -431,6 +424,7 @@ spec:
                         x-kubernetes-list-type: map
                       image:
                         description: image is the container image to use.
+                        minLength: 1
                         type: string
                       maxRetries:
                         description: maxRetries maps to Job backoffLimit. Defaults
@@ -480,16 +474,8 @@ spec:
                         type: string
                     type: object
                     x-kubernetes-validations:
-                    - message: provide a template or an explicit image and command
-                        configuration
-                      rule: 'has(self.template) ? !has(self.image) && !has(self.command)
-                        && !has(self.args) && !has(self.script) : has(self.image)
-                        && size(self.image) > 0'
-                    - message: SQL templates require runbookConfigMap, accessSecret
-                        and serviceAccountName
-                      rule: 'has(self.template) ? has(self.runbookConfigMap) && has(self.accessSecret)
-                        && has(self.serviceAccountName) && size(self.serviceAccountName)
-                        > 0 : !has(self.runbookConfigMap) && !has(self.accessSecret)'
+                    - message: provide exactly one Job template or image
+                      rule: has(self.template) != has(self.image)
                   recordRecoveryPoint:
                     description: recordRecoveryPoint writes the durable position and
                       possible data loss as JSON to /dev/termination-log.
@@ -618,6 +604,7 @@ spec:
                         x-kubernetes-list-type: map
                       image:
                         description: image is the container image to use.
+                        minLength: 1
                         type: string
                       maxRetries:
                         description: maxRetries maps to Job backoffLimit. Defaults
@@ -667,16 +654,8 @@ spec:
                         type: string
                     type: object
                     x-kubernetes-validations:
-                    - message: provide a template or an explicit image and command
-                        configuration
-                      rule: 'has(self.template) ? !has(self.image) && !has(self.command)
-                        && !has(self.args) && !has(self.script) : has(self.image)
-                        && size(self.image) > 0'
-                    - message: SQL templates require runbookConfigMap, accessSecret
-                        and serviceAccountName
-                      rule: 'has(self.template) ? has(self.runbookConfigMap) && has(self.accessSecret)
-                        && has(self.serviceAccountName) && size(self.serviceAccountName)
-                        > 0 : !has(self.runbookConfigMap) && !has(self.accessSecret)'
+                    - message: provide exactly one Job template or image
+                      rule: has(self.template) != has(self.image)
                   targets:
                     description: targets lists the sites this workflow can recover.
                       Jobs receive the requested site at runtime.
@@ -817,6 +796,7 @@ spec:
                         x-kubernetes-list-type: map
                       image:
                         description: image is the container image to use.
+                        minLength: 1
                         type: string
                       maxRetries:
                         description: maxRetries maps to Job backoffLimit. Defaults
@@ -866,16 +846,8 @@ spec:
                         type: string
                     type: object
                     x-kubernetes-validations:
-                    - message: provide a template or an explicit image and command
-                        configuration
-                      rule: 'has(self.template) ? !has(self.image) && !has(self.command)
-                        && !has(self.args) && !has(self.script) : has(self.image)
-                        && size(self.image) > 0'
-                    - message: SQL templates require runbookConfigMap, accessSecret
-                        and serviceAccountName
-                      rule: 'has(self.template) ? has(self.runbookConfigMap) && has(self.accessSecret)
-                        && has(self.serviceAccountName) && size(self.serviceAccountName)
-                        > 0 : !has(self.runbookConfigMap) && !has(self.accessSecret)'
+                    - message: provide exactly one Job template or image
+                      rule: has(self.template) != has(self.image)
                   verifyTarget:
                     description: verifyTarget confirms the promoted service can serve
                       before KFM publishes its address.
@@ -1004,6 +976,7 @@ spec:
                         x-kubernetes-list-type: map
                       image:
                         description: image is the container image to use.
+                        minLength: 1
                         type: string
                       maxRetries:
                         description: maxRetries maps to Job backoffLimit. Defaults
@@ -1053,16 +1026,8 @@ spec:
                         type: string
                     type: object
                     x-kubernetes-validations:
-                    - message: provide a template or an explicit image and command
-                        configuration
-                      rule: 'has(self.template) ? !has(self.image) && !has(self.command)
-                        && !has(self.args) && !has(self.script) : has(self.image)
-                        && size(self.image) > 0'
-                    - message: SQL templates require runbookConfigMap, accessSecret
-                        and serviceAccountName
-                      rule: 'has(self.template) ? has(self.runbookConfigMap) && has(self.accessSecret)
-                        && has(self.serviceAccountName) && size(self.serviceAccountName)
-                        > 0 : !has(self.runbookConfigMap) && !has(self.accessSecret)'
+                    - message: provide exactly one Job template or image
+                      rule: has(self.template) != has(self.image)
                 required:
                 - fenceSource
                 - promoteTarget
@@ -1275,6 +1240,7 @@ spec:
                                   x-kubernetes-list-type: map
                                 image:
                                   description: image is the container image to use.
+                                  minLength: 1
                                   type: string
                                 maxRetries:
                                   description: maxRetries maps to Job backoffLimit.
@@ -1326,17 +1292,8 @@ spec:
                                   type: string
                               type: object
                               x-kubernetes-validations:
-                              - message: provide a template or an explicit image and
-                                  command configuration
-                                rule: 'has(self.template) ? !has(self.image) && !has(self.command)
-                                  && !has(self.args) && !has(self.script) : has(self.image)
-                                  && size(self.image) > 0'
-                              - message: SQL templates require runbookConfigMap, accessSecret
-                                  and serviceAccountName
-                                rule: 'has(self.template) ? has(self.runbookConfigMap)
-                                  && has(self.accessSecret) && has(self.serviceAccountName)
-                                  && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap)
-                                  && !has(self.accessSecret)'
+                              - message: provide exactly one Job template or image
+                                rule: has(self.template) != has(self.image)
                             maxRetries:
                               description: maxRetries overrides the default number
                                 of transient-error retries for this action. Defaults
@@ -1678,6 +1635,7 @@ spec:
                                   x-kubernetes-list-type: map
                                 image:
                                   description: image is the container image to use.
+                                  minLength: 1
                                   type: string
                                 maxRetries:
                                   description: maxRetries maps to Job backoffLimit.
@@ -1729,17 +1687,8 @@ spec:
                                   type: string
                               type: object
                               x-kubernetes-validations:
-                              - message: provide a template or an explicit image and
-                                  command configuration
-                                rule: 'has(self.template) ? !has(self.image) && !has(self.command)
-                                  && !has(self.args) && !has(self.script) : has(self.image)
-                                  && size(self.image) > 0'
-                              - message: SQL templates require runbookConfigMap, accessSecret
-                                  and serviceAccountName
-                                rule: 'has(self.template) ? has(self.runbookConfigMap)
-                                  && has(self.accessSecret) && has(self.serviceAccountName)
-                                  && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap)
-                                  && !has(self.accessSecret)'
+                              - message: provide exactly one Job template or image
+                                rule: has(self.template) != has(self.image)
                             maxRetries:
                               description: maxRetries overrides the default number
                                 of transient-error retries for this action. Defaults
@@ -2089,6 +2038,7 @@ spec:
                                   x-kubernetes-list-type: map
                                 image:
                                   description: image is the container image to use.
+                                  minLength: 1
                                   type: string
                                 maxRetries:
                                   description: maxRetries maps to Job backoffLimit.
@@ -2140,17 +2090,8 @@ spec:
                                   type: string
                               type: object
                               x-kubernetes-validations:
-                              - message: provide a template or an explicit image and
-                                  command configuration
-                                rule: 'has(self.template) ? !has(self.image) && !has(self.command)
-                                  && !has(self.args) && !has(self.script) : has(self.image)
-                                  && size(self.image) > 0'
-                              - message: SQL templates require runbookConfigMap, accessSecret
-                                  and serviceAccountName
-                                rule: 'has(self.template) ? has(self.runbookConfigMap)
-                                  && has(self.accessSecret) && has(self.serviceAccountName)
-                                  && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap)
-                                  && !has(self.accessSecret)'
+                              - message: provide exactly one Job template or image
+                                rule: has(self.template) != has(self.image)
                             maxRetries:
                               description: maxRetries overrides the default number
                                 of transient-error retries for this action. Defaults
@@ -2492,6 +2433,7 @@ spec:
                                   x-kubernetes-list-type: map
                                 image:
                                   description: image is the container image to use.
+                                  minLength: 1
                                   type: string
                                 maxRetries:
                                   description: maxRetries maps to Job backoffLimit.
@@ -2543,17 +2485,8 @@ spec:
                                   type: string
                               type: object
                               x-kubernetes-validations:
-                              - message: provide a template or an explicit image and
-                                  command configuration
-                                rule: 'has(self.template) ? !has(self.image) && !has(self.command)
-                                  && !has(self.args) && !has(self.script) : has(self.image)
-                                  && size(self.image) > 0'
-                              - message: SQL templates require runbookConfigMap, accessSecret
-                                  and serviceAccountName
-                                rule: 'has(self.template) ? has(self.runbookConfigMap)
-                                  && has(self.accessSecret) && has(self.serviceAccountName)
-                                  && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap)
-                                  && !has(self.accessSecret)'
+                              - message: provide exactly one Job template or image
+                                rule: has(self.template) != has(self.image)
                             maxRetries:
                               description: maxRetries overrides the default number
                                 of transient-error retries for this action. Defaults
@@ -2989,6 +2922,7 @@ spec:
                                   x-kubernetes-list-type: map
                                 image:
                                   description: image is the container image to use.
+                                  minLength: 1
                                   type: string
                                 maxRetries:
                                   description: maxRetries maps to Job backoffLimit.
@@ -3040,17 +2974,8 @@ spec:
                                   type: string
                               type: object
                               x-kubernetes-validations:
-                              - message: provide a template or an explicit image and
-                                  command configuration
-                                rule: 'has(self.template) ? !has(self.image) && !has(self.command)
-                                  && !has(self.args) && !has(self.script) : has(self.image)
-                                  && size(self.image) > 0'
-                              - message: SQL templates require runbookConfigMap, accessSecret
-                                  and serviceAccountName
-                                rule: 'has(self.template) ? has(self.runbookConfigMap)
-                                  && has(self.accessSecret) && has(self.serviceAccountName)
-                                  && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap)
-                                  && !has(self.accessSecret)'
+                              - message: provide exactly one Job template or image
+                                rule: has(self.template) != has(self.image)
                             maxRetries:
                               description: maxRetries overrides the default number
                                 of transient-error retries for this action. Defaults
@@ -3392,6 +3317,7 @@ spec:
                                   x-kubernetes-list-type: map
                                 image:
                                   description: image is the container image to use.
+                                  minLength: 1
                                   type: string
                                 maxRetries:
                                   description: maxRetries maps to Job backoffLimit.
@@ -3443,17 +3369,8 @@ spec:
                                   type: string
                               type: object
                               x-kubernetes-validations:
-                              - message: provide a template or an explicit image and
-                                  command configuration
-                                rule: 'has(self.template) ? !has(self.image) && !has(self.command)
-                                  && !has(self.args) && !has(self.script) : has(self.image)
-                                  && size(self.image) > 0'
-                              - message: SQL templates require runbookConfigMap, accessSecret
-                                  and serviceAccountName
-                                rule: 'has(self.template) ? has(self.runbookConfigMap)
-                                  && has(self.accessSecret) && has(self.serviceAccountName)
-                                  && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap)
-                                  && !has(self.accessSecret)'
+                              - message: provide exactly one Job template or image
+                                rule: has(self.template) != has(self.image)
                             maxRetries:
                               description: maxRetries overrides the default number
                                 of transient-error retries for this action. Defaults
@@ -3803,6 +3720,7 @@ spec:
                                   x-kubernetes-list-type: map
                                 image:
                                   description: image is the container image to use.
+                                  minLength: 1
                                   type: string
                                 maxRetries:
                                   description: maxRetries maps to Job backoffLimit.
@@ -3854,17 +3772,8 @@ spec:
                                   type: string
                               type: object
                               x-kubernetes-validations:
-                              - message: provide a template or an explicit image and
-                                  command configuration
-                                rule: 'has(self.template) ? !has(self.image) && !has(self.command)
-                                  && !has(self.args) && !has(self.script) : has(self.image)
-                                  && size(self.image) > 0'
-                              - message: SQL templates require runbookConfigMap, accessSecret
-                                  and serviceAccountName
-                                rule: 'has(self.template) ? has(self.runbookConfigMap)
-                                  && has(self.accessSecret) && has(self.serviceAccountName)
-                                  && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap)
-                                  && !has(self.accessSecret)'
+                              - message: provide exactly one Job template or image
+                                rule: has(self.template) != has(self.image)
                             maxRetries:
                               description: maxRetries overrides the default number
                                 of transient-error retries for this action. Defaults
@@ -4206,6 +4115,7 @@ spec:
                                   x-kubernetes-list-type: map
                                 image:
                                   description: image is the container image to use.
+                                  minLength: 1
                                   type: string
                                 maxRetries:
                                   description: maxRetries maps to Job backoffLimit.
@@ -4257,17 +4167,8 @@ spec:
                                   type: string
                               type: object
                               x-kubernetes-validations:
-                              - message: provide a template or an explicit image and
-                                  command configuration
-                                rule: 'has(self.template) ? !has(self.image) && !has(self.command)
-                                  && !has(self.args) && !has(self.script) : has(self.image)
-                                  && size(self.image) > 0'
-                              - message: SQL templates require runbookConfigMap, accessSecret
-                                  and serviceAccountName
-                                rule: 'has(self.template) ? has(self.runbookConfigMap)
-                                  && has(self.accessSecret) && has(self.serviceAccountName)
-                                  && size(self.serviceAccountName) > 0 : !has(self.runbookConfigMap)
-                                  && !has(self.accessSecret)'
+                              - message: provide exactly one Job template or image
+                                rule: has(self.template) != has(self.image)
                             maxRetries:
                               description: maxRetries overrides the default number
                                 of transient-error retries for this action. Defaults
