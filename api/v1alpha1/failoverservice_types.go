@@ -707,7 +707,7 @@ type FailoverServiceSpec struct {
 	// +listMapKey=name
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="delegated aliases are immutable"
+	// +kubebuilder:validation:XValidation:rule="oldSelf.all(existing, self.exists(alias, alias == existing))",message="existing delegated aliases cannot be removed or changed"
 	Aliases []ExternalNameAlias `json:"aliases,omitempty"`
 
 	// externalPublication delegates publication to the final required pre-action Job.
@@ -874,6 +874,7 @@ const (
 
 // FailoverService is the Schema for the failoverservices API.
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.coordinatorClusterID) || self.metadata.name == self.spec.serviceName",message="a coordinated FailoverService must have the same name as its Service"
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.spec.aliases) || !has(self.spec.aliases) || size(self.spec.aliases) == size(oldSelf.spec.aliases) || (has(oldSelf.status) && has(oldSelf.status.operationToken) && !has(oldSelf.status.transition) && (!has(oldSelf.status.peerAliasesPending) || !oldSelf.status.peerAliasesPending) && has(oldSelf.spec.operation) == has(self.spec.operation) && (!has(self.spec.operation) || (self.spec.operation == oldSelf.spec.operation && oldSelf.spec.operation.token != oldSelf.status.operationToken)))",message="delegated aliases can be added only while idle and without changing the operation request"
 type FailoverService struct {
 	metav1.TypeMeta `json:",inline"`
 

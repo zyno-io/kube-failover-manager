@@ -363,6 +363,12 @@ FailoverService namespace on their respective clusters. Annotate each with
 Services must already exist and their GitOps configuration must delegate the
 live `spec.externalName` field.
 
+To enroll another alias on an existing profile, create the delegated Service
+at the verified serving target, then append it while the profile is idle.
+Complete any pending operation or peer publication first. Keep the operation
+request, existing aliases, and alias destinations intact during enrollment.
+Wait for the controller to verify the whole group before requesting a switch.
+
 Before the first request, all aliases must agree with primary. Idle
 reconciliation reports drift and blocks new handoffs until the actual
 datastore role and DNS are reconciled. During a handoff, the controller
