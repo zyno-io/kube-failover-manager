@@ -55,6 +55,16 @@ inventory has keys `pri` and `fo` with the fields below.
 | PostgreSQL | `pooler`, `meshGateHosts` for the pooled and direct exported Services |
 | PXC | `channel`, `replicaChannel` with site-specific TLS-verified upstreams, `preserveUsers` |
 
+For a restart-safe MySQL fence, install a PXC startup hook on both sites
+that waits for Galera readiness and sets `super_read_only` when
+`/var/lib/mysql/.kfm-replica-fence` exists. Then set
+`persistReplicaFence: true` in both PXC site inventories. The handoff sets
+`super_read_only` and writes the marker on each demoted member. After
+Percona enables writes on the promoted members, the handoff removes their
+markers before reopening application admission. For the initial replica
+and any reseed, verify writer ownership and both admission policies
+before setting the fence and marker.
+
 Each gate entry carries its Cilium policy `name` and complete `closed` and
 `open` specs. Mount `probe.py` and the site-specific `endpoints.json` into
 the probe Pods at `/probes`. The ordinary gate probe uses every relevant

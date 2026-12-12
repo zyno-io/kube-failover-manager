@@ -420,6 +420,13 @@ def pxc_query(site, instance, sql):
     )
 
 
+def pxc_fence_marker(site, member, replica):
+    command = "touch" if replica else "rm"
+    args = [] if replica else ["-f"]
+    site.kubectl("exec", f"pod/{member}", "-c", "pxc", "--",
+                 command, *args, "/var/lib/mysql/.kfm-replica-fence")
+
+
 def pxc_members(site, obj):
     instance = obj["metadata"]["name"]
     pods = site.get("pods", None, "-l", f"app.kubernetes.io/instance={instance},app.kubernetes.io/component=pxc")
@@ -505,6 +512,10 @@ def pxc_drain(site, instances):
 
 
 def pxc_preflight(source, standby):
+    persist_fence = source.config["pxc"].get("persistReplicaFence", False)
+    require(isinstance(persist_fence, bool)
+            and standby.config["pxc"].get("persistReplicaFence", False) is persist_fence,
+            "both PXC sites must agree on whether to persist the replica fence")
     a, b = source.owner("pxc"), standby.owner("pxc")
     source_members, standby_members = pxc_members(source, a), pxc_members(standby, b)
     # Sample the receiver first. While the source serves writes, a later
@@ -523,6 +534,7 @@ def pxc_preflight(source, standby):
 
 def pxc_handoff(source, standby):
     a, b, source_members, standby_members = pxc_preflight(source, standby)
+    persist_fence = source.config["pxc"].get("persistReplicaFence", False)
     incoming = channels(standby, b, True)
     reverse = channels(source, a, False)
     instance = a["metadata"]["name"]
@@ -540,6 +552,8 @@ def pxc_handoff(source, standby):
              "former writer did not rejoin read-only")
     for member in source_members:
         pxc_query(source, member, "SET GLOBAL super_read_only=ON")
+        if persist_fence:
+            pxc_fence_marker(source, member, replica=True)
     pxc_drain(source, source_members)
     final = [pxc_state(source, member, require_super_readonly=True)[1] for member in source_members]
     print("Former writer is a replica and the final GTID barrier is recorded")
@@ -567,6 +581,11 @@ def pxc_handoff(source, standby):
     wait_for(lambda: pxc_channels_match(standby, incoming)
              and all(not pxc_state(standby, pod)[0] for pod in standby_members),
              "standby did not stop incoming replication and become writable")
+    if persist_fence:
+        # The operator cleared the runtime fence. Remove the startup marker
+        # on each promoted member before the client gates can reopen.
+        for member in standby_members:
+            pxc_fence_marker(standby, member, replica=False)
     print("PXC switched after all source GTIDs were observed on all eligible target members")
 
 
