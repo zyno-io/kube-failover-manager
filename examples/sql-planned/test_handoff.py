@@ -185,8 +185,8 @@ class DatabaseHandoffTests(unittest.TestCase):
         ])
 
     def test_target_only_gtids_fail_pxc_preflight(self):
-        primary = MagicMock(key="pri")
-        standby = MagicMock(key="fo")
+        primary = MagicMock(key="pri", config={"pxc": {}})
+        standby = MagicMock(key="fo", config={"pxc": {}})
         with (patch.object(handoff, "pxc_members", side_effect=[["pri-0"], ["fo-0"]]),
               patch.object(handoff, "pxc_state", side_effect=[(True, "server:1-5"), (False, "server:1-4")]) as state,
               patch.object(handoff, "pxc_query", return_value="0")):
@@ -214,8 +214,10 @@ class DatabaseHandoffTests(unittest.TestCase):
         self.assertEqual(query.call_args, call(site, "pxc-0", "SET SESSION wsrep_on=OFF; XA RECOVER"))
 
     def test_pxc_persists_source_fence_before_promoting(self):
-        source = MagicMock(key="pri", config={"pxc": {"meshGateHost": "mysql-pri.db.svc.clusterset.local"}})
-        standby = MagicMock(key="fo")
+        source = MagicMock(key="pri", config={"pxc": {
+            "meshGateHost": "mysql-pri.db.svc.clusterset.local", "persistReplicaFence": True,
+        }})
+        standby = MagicMock(key="fo", config={"pxc": {"persistReplicaFence": True}})
         operations = MagicMock()
         operations.attach_mock(source, "source")
         operations.attach_mock(standby, "standby")
@@ -229,10 +231,15 @@ class DatabaseHandoffTests(unittest.TestCase):
             writable = site is standby and standby.publish_role.called
             return not writable, "server:1-5"
 
+        def query(site, member, sql):
+            if sql.startswith("SET "):
+                operations.sql(site.key, member, sql)
+            return "1\t1"
+
         with (patch.object(handoff, "pxc_preflight", return_value=(primary, replica, ["pri-0"], ["fo-0"])),
               patch.object(handoff, "channels", side_effect=[["write"], ["follow"]]),
               patch.object(handoff, "pxc_state", side_effect=state),
-              patch.object(handoff, "pxc_query", side_effect=lambda *args: "1\t1"),
+              patch.object(handoff, "pxc_query", side_effect=query),
               patch.object(handoff, "pxc_channels_match", return_value=True),
               patch.object(handoff, "disconnect_proxy"),
               patch.object(handoff, "pxc_drain"),
@@ -243,7 +250,12 @@ class DatabaseHandoffTests(unittest.TestCase):
             call.source.guard_gates("pxc", "closed"),
             call.standby.guard_gates("pxc", "closed", host="mysql-pri.db.svc.clusterset.local"),
             call.source.publish_role("pxc", ["follow"]),
+            call.sql("pri", "pri-0", "SET GLOBAL super_read_only=ON"),
+            call.source.kubectl("exec", "pod/pri-0", "-c", "pxc", "--",
+                                 "touch", "/var/lib/mysql/.kfm-replica-fence"),
             call.standby.publish_role("pxc", ["write"]),
+            call.standby.kubectl("exec", "pod/fo-0", "-c", "pxc", "--",
+                                  "rm", "-f", "/var/lib/mysql/.kfm-replica-fence"),
         ])
 
     def test_delegated_values_are_patched_with_object_preconditions(self):
