@@ -46,7 +46,11 @@ func (r *FailoverServiceReconciler) reconcileCoordinatedIdle(
 		serviceReady.Reason = "ExternalPublication"
 		serviceReady.Message = "External routing is verified by operation actions, with no idle reconciliation"
 	case len(fs.Spec.Aliases) > 0:
-		if fs.Status.PeerAliasesPending || r.checkLocalAliasesOnly(fs, active) {
+		localRequest := request != nil && request.DeferPeerAliases &&
+			request.Token == fs.Status.OperationToken &&
+			(request.Target == failoverv1alpha1.OperationTargetFailover) != active &&
+			validateDeferredPeerAliases(fs, request) == nil
+		if fs.Status.PeerAliasesPending || localRequest || r.checkLocalAliasesOnly(fs, active) {
 			if err := r.reconcileAliasScope(ctx, fs, active, false, aliasLocal); err != nil {
 				return r.reportAliasFailure(ctx, fs, err)
 			}
@@ -124,6 +128,9 @@ func (r *FailoverServiceReconciler) checkOperationRequest(fs *failoverv1alpha1.F
 
 // ValidateOperationProfile checks the controller's admissible action configuration for a target and mode.
 func (r *FailoverServiceReconciler) ValidateOperationProfile(fs *failoverv1alpha1.FailoverService, request *failoverv1alpha1.OperationRequest) (reason, message string) {
+	if err := validateDeferredPeerAliases(fs, request); err != nil {
+		return invalidProfileReason, err.Error()
+	}
 	direction := operationDirection(request)
 	switch request.Mode {
 	case failoverv1alpha1.OperationModeEmergency:
@@ -138,7 +145,7 @@ func (r *FailoverServiceReconciler) ValidateOperationProfile(fs *failoverv1alpha
 		if err := validateOperationHooks(hooks, fs.Spec.ExternalPublication); err != nil {
 			return invalidProfileReason, err.Error()
 		}
-		if r.ActionExecutor != nil && r.AliasPeer == nil {
+		if r.ActionExecutor != nil && (r.AliasPeer == nil || request.DeferPeerAliases) {
 			for _, steps := range [][]failoverv1alpha1.FailoverAction{hooks.PreActions, hooks.PostActions} {
 				for _, step := range steps {
 					if step.Job != nil && !strings.EqualFold(step.Job.Cluster, r.ClusterRole) {
@@ -159,6 +166,18 @@ func (r *FailoverServiceReconciler) ValidateOperationProfile(fs *failoverv1alpha
 		return "ModeDisabled", "Unknown operation mode"
 	}
 	return "", ""
+}
+
+func validateDeferredPeerAliases(fs *failoverv1alpha1.FailoverService, request *failoverv1alpha1.OperationRequest) error {
+	if !request.DeferPeerAliases {
+		return nil
+	}
+	if request.Mode != failoverv1alpha1.OperationModePlanned || !fs.Spec.AllowDeferredPeerAliases ||
+		fs.Spec.Emergency != nil || fs.Spec.ExternalPublication ||
+		!hasAliasScope(fs.Spec.Aliases, aliasLocal) || !hasAliasScope(fs.Spec.Aliases, aliasPeer) {
+		return fmt.Errorf("deferred peer aliases require a planned request and an opted-in profile with local and peer aliases and no emergency workflow")
+	}
+	return nil
 }
 
 func operationDirection(request *failoverv1alpha1.OperationRequest) string {

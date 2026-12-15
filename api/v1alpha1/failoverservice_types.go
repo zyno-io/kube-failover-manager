@@ -597,7 +597,8 @@ const (
 	ActionStatusSkipped   = "Skipped"
 )
 
-// OperationRequest asks the coordinator to execute one stateful handoff.
+// OperationRequest asks the coordinator to execute one handoff.
+// +kubebuilder:validation:XValidation:rule="!has(self.deferPeerAliases) || !self.deferPeerAliases || self.mode == 'Planned'",message="only a planned request can explicitly defer peer aliases"
 type OperationRequest struct {
 	// mode selects the planned or emergency workflow.
 	// +kubebuilder:validation:Enum=Planned;Emergency
@@ -620,6 +621,11 @@ type OperationRequest struct {
 	// +optional
 	// +kubebuilder:validation:Format=date-time
 	RequestedAt string `json:"requestedAt,omitempty"`
+
+	// deferPeerAliases publishes the local aliases first and reconciles the
+	// peer aliases after verification. The profile must explicitly allow it.
+	// +optional
+	DeferPeerAliases bool `json:"deferPeerAliases,omitempty"`
 }
 
 const (
@@ -697,6 +703,7 @@ const AliasPeer = "Peer"
 // +kubebuilder:validation:XValidation:rule="!has(self.coordinatorClusterID) || (self.primaryCluster.primaryModeAddress == oldSelf.primaryCluster.primaryModeAddress && self.primaryCluster.failoverModeAddress == oldSelf.primaryCluster.failoverModeAddress && self.failoverCluster.primaryModeAddress == oldSelf.failoverCluster.primaryModeAddress && self.failoverCluster.failoverModeAddress == oldSelf.failoverCluster.failoverModeAddress)",message="coordinated service addresses are immutable"
 // +kubebuilder:validation:XValidation:rule="!has(self.aliases) || has(self.coordinatorClusterID)",message="delegated aliases require a coordinator"
 // +kubebuilder:validation:XValidation:rule="has(self.aliases) == has(oldSelf.aliases)",message="the alias publication mode is immutable"
+// +kubebuilder:validation:XValidation:rule="!has(self.allowDeferredPeerAliases) || !self.allowDeferredPeerAliases || (has(self.aliases) && self.aliases.exists(a, a.cluster == 'Local') && self.aliases.exists(a, a.cluster == 'Peer') && !has(self.emergency))",message="deferred peer aliases require local and peer aliases on a profile without an emergency workflow"
 // +kubebuilder:validation:XValidation:rule="!has(self.externalPublication) || !self.externalPublication || (has(self.coordinatorClusterID) && !has(self.aliases))",message="external publication requires a coordinator and cannot be combined with aliases"
 // +kubebuilder:validation:XValidation:rule="(has(self.externalPublication) && self.externalPublication) == (has(oldSelf.externalPublication) && oldSelf.externalPublication)",message="the external publication mode is immutable"
 type FailoverServiceSpec struct {
@@ -709,6 +716,11 @@ type FailoverServiceSpec struct {
 	// +kubebuilder:validation:MaxItems=16
 	// +kubebuilder:validation:XValidation:rule="oldSelf.all(existing, self.exists(alias, alias == existing))",message="existing delegated aliases cannot be removed or changed"
 	Aliases []ExternalNameAlias `json:"aliases,omitempty"`
+
+	// allowDeferredPeerAliases allows planned requests to verify locally before
+	// updating the peer. Enable it only where either destination can safely serve.
+	// +optional
+	AllowDeferredPeerAliases bool `json:"allowDeferredPeerAliases,omitempty"`
 
 	// externalPublication delegates publication to the final required pre-action Job.
 	// No Kubernetes Service or EndpointSlice is managed for this profile.

@@ -67,6 +67,11 @@ spec:
                 description: operation is the coordinated request that started this
                   transition.
                 properties:
+                  deferPeerAliases:
+                    description: |-
+                      deferPeerAliases publishes the local aliases first and reconciles the
+                      peer aliases after verification. The profile must explicitly allow it.
+                    type: boolean
                   mode:
                     description: mode selects the planned or emergency workflow.
                     enum:
@@ -99,6 +104,10 @@ spec:
                 - target
                 - token
                 type: object
+                x-kubernetes-validations:
+                - message: only a planned request can explicitly defer peer aliases
+                  rule: '!has(self.deferPeerAliases) || !self.deferPeerAliases ||
+                    self.mode == ''Planned'''
               triggeredBy:
                 description: 'triggeredBy indicates what triggered this transition:
                   "manual" or "remote-sync".'

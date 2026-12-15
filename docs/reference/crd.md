@@ -381,3 +381,11 @@ Use a peer kubeconfig with access to the listed Services when a group
 includes peer aliases. Set `failoverConfig.disableRemoteSync: true` for
 coordinated-only installs, so the peer credential only needs the scoped
 permissions for alias publication.
+
+For traffic selectors where both destinations can safely serve, set
+`spec.allowDeferredPeerAliases: true` on a profile with both Local and Peer
+aliases. Submit a Planned request with `spec.operation.deferPeerAliases: true`
+when the peer API is unavailable. KFM verifies the local alias and runs the
+local actions through completion. `status.peerAliasesPending` remains set
+until KFM updates the peer aliases. KFM holds new requests while catching up.
+Use the Emergency workflow with source fencing for shared datastores.
