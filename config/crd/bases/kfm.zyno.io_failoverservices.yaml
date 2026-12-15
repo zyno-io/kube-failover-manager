@@ -102,6 +102,11 @@ spec:
                 x-kubernetes-validations:
                 - message: existing delegated aliases cannot be removed or changed
                   rule: oldSelf.all(existing, self.exists(alias, alias == existing))
+              allowDeferredPeerAliases:
+                description: |-
+                  allowDeferredPeerAliases allows planned requests to verify locally before
+                  updating the peer. Enable it only where either destination can safely serve.
+                type: boolean
               coordinatorClusterID:
                 description: |-
                   coordinatorClusterID enables coordinated operation requests on the named controller.
@@ -2758,6 +2763,11 @@ spec:
                 description: operation is the requested handoff. Submit it using the
                   current status.operationToken.
                 properties:
+                  deferPeerAliases:
+                    description: |-
+                      deferPeerAliases publishes the local aliases first and reconciles the
+                      peer aliases after verification. The profile must explicitly allow it.
+                    type: boolean
                   mode:
                     description: mode selects the planned or emergency workflow.
                     enum:
@@ -2790,6 +2800,10 @@ spec:
                 - target
                 - token
                 type: object
+                x-kubernetes-validations:
+                - message: only a planned request can explicitly defer peer aliases
+                  rule: '!has(self.deferPeerAliases) || !self.deferPeerAliases ||
+                    self.mode == ''Planned'''
               ports:
                 description: ports defines the ports for the managed Service.
                 items:
@@ -4508,6 +4522,11 @@ spec:
               rule: '!has(self.aliases) || has(self.coordinatorClusterID)'
             - message: the alias publication mode is immutable
               rule: has(self.aliases) == has(oldSelf.aliases)
+            - message: deferred peer aliases require local and peer aliases on a profile
+                without an emergency workflow
+              rule: '!has(self.allowDeferredPeerAliases) || !self.allowDeferredPeerAliases
+                || (has(self.aliases) && self.aliases.exists(a, a.cluster == ''Local'')
+                && self.aliases.exists(a, a.cluster == ''Peer'') && !has(self.emergency))'
             - message: external publication requires a coordinator and cannot be combined
                 with aliases
               rule: '!has(self.externalPublication) || !self.externalPublication ||
@@ -4630,6 +4649,11 @@ spec:
                 description: lastCompletedOperation records the last completed coordinated
                   request.
                 properties:
+                  deferPeerAliases:
+                    description: |-
+                      deferPeerAliases publishes the local aliases first and reconciles the
+                      peer aliases after verification. The profile must explicitly allow it.
+                    type: boolean
                   mode:
                     description: mode selects the planned or emergency workflow.
                     enum:
@@ -4662,6 +4686,10 @@ spec:
                 - target
                 - token
                 type: object
+                x-kubernetes-validations:
+                - message: only a planned request can explicitly defer peer aliases
+                  rule: '!has(self.deferPeerAliases) || !self.deferPeerAliases ||
+                    self.mode == ''Planned'''
               lastKnownFailoverActive:
                 description: lastKnownFailoverActive is the last applied site. Legacy
                   services use it to detect spec changes.
@@ -4797,6 +4825,11 @@ spec:
                     description: operation is the accepted coordinated request, retained
                       until completion.
                     properties:
+                      deferPeerAliases:
+                        description: |-
+                          deferPeerAliases publishes the local aliases first and reconciles the
+                          peer aliases after verification. The profile must explicitly allow it.
+                        type: boolean
                       mode:
                         description: mode selects the planned or emergency workflow.
                         enum:
@@ -4829,6 +4862,10 @@ spec:
                     - target
                     - token
                     type: object
+                    x-kubernetes-validations:
+                    - message: only a planned request can explicitly defer peer aliases
+                      rule: '!has(self.deferPeerAliases) || !self.deferPeerAliases
+                        || self.mode == ''Planned'''
                   operationProfileDigest:
                     description: operationProfileDigest pins the addresses, ports
                       and hooks for a coordinated run.

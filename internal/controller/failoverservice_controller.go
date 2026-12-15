@@ -826,6 +826,12 @@ func (r *FailoverServiceReconciler) reconcileUpdatingResources(ctx context.Conte
 	log := logf.FromContext(ctx)
 	transition := fs.Status.Transition
 	scope := aliasAll
+	if transition.Operation != nil && transition.Operation.DeferPeerAliases {
+		if err := validateDeferredPeerAliases(fs, transition.Operation); err != nil {
+			return ctrl.Result{}, err
+		}
+		scope = aliasLocal
+	}
 	if transition.Operation != nil && transition.Operation.Mode == failoverv1alpha1.OperationModeEmergency {
 		if transition.RequiredPreActionsDigest == "" || transition.EmergencyRecovery == nil || transition.EmergencyRecovery.ApprovedAt == nil {
 			return ctrl.Result{}, fmt.Errorf("emergency publication requires verified pre-actions and an approved recovery point")
