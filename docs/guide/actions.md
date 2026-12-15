@@ -224,6 +224,10 @@ Scales a Deployment or StatefulSet to a target replica count. Useful for scaling
 
 Waits for a Deployment or StatefulSet to become fully ready. Typically used after a `scale` action.
 
+Grant the controller `get` on the named workload in the profile namespace for
+both actions. Scale also needs `get` and `update` on that workload's scale
+subresource. The controller reads these workloads directly through the API.
+
 ```yaml
 - name: wait-workers-ready
   waitReady:
