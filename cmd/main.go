@@ -16,6 +16,7 @@ import (
 	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -129,10 +130,13 @@ func main() {
 		LeaderElection:          enableLeaderElection,
 		LeaderElectionID:        "e40b61bb.zyno.io",
 		LeaderElectionNamespace: os.Getenv("CONTROLLER_NAMESPACE"),
-		// Remote kubeconfigs and disconnect signals use direct reads so they
-		// do not require cluster-wide list or watch permissions.
+		// Remote credentials, disconnect signals, and workload actions use
+		// direct reads with their scoped permissions.
 		Client: client.Options{Cache: &client.CacheOptions{
-			DisableFor: []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}},
+			DisableFor: []client.Object{
+				&corev1.Secret{}, &corev1.ConfigMap{},
+				&appsv1.Deployment{}, &appsv1.StatefulSet{},
+			},
 		}},
 	})
 	if err != nil {
