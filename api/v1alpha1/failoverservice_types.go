@@ -509,6 +509,10 @@ type TransitionStatus struct {
 	// +optional
 	PreActionResults []ActionResult `json:"preActionResults,omitempty"`
 
+	// failedTargetVerification preserves the first failed Emergency verification before its one retry.
+	// +optional
+	FailedTargetVerification *ActionResult `json:"failedTargetVerification,omitempty"`
+
 	// requiredPreActionsDigest pins pre-actions when they contain a required action.
 	// +optional
 	RequiredPreActionsDigest string `json:"requiredPreActionsDigest,omitempty"`

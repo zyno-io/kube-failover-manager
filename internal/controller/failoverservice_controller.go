@@ -519,32 +519,8 @@ func (r *FailoverServiceReconciler) handleActionState(
 
 	// Check if previously failed
 	if result.Status == failoverv1alpha1.ActionStatusFailed {
-		if currentAction.IgnoreFailure && !currentAction.Required && currentAction.TCPDisconnect == nil {
-			result.Status = failoverv1alpha1.ActionStatusSkipped
-			now := metav1.Now()
-			result.CompletedAt = &now
-			transition.CurrentActionIndex++
-			if err := r.Status().Update(ctx, fs); err != nil {
-				return true, ctrl.Result{}, err
-			}
-			return true, ctrl.Result{Requeue: true}, nil
-		}
-		// Halt — set condition, update event, and wait for force-advance
-		r.updateFailoverEvent(ctx, fs, failoverv1alpha1.EventOutcomeFailed)
-		changed := meta.SetStatusCondition(&fs.Status.Conditions, metav1.Condition{
-			Type:               failoverv1alpha1.ConditionActionFailed,
-			Status:             metav1.ConditionTrue,
-			ObservedGeneration: fs.Generation,
-			LastTransitionTime: metav1.Now(),
-			Reason:             "ActionFailed",
-			Message:            fmt.Sprintf("Action %q failed: %s", currentAction.Name, result.Message),
-		})
-		if changed {
-			if err := r.Status().Update(ctx, fs); err != nil {
-				return true, ctrl.Result{}, err
-			}
-		}
-		return true, ctrl.Result{}, nil // halt — no requeue
+		res, err := r.handleFailedAction(ctx, fs, currentAction, result, transition)
+		return true, res, err
 	}
 
 	// Mark as running and persist BEFORE executing side effects (crash-safety)
@@ -624,6 +600,36 @@ func (r *FailoverServiceReconciler) handleActionState(
 	return false, ctrl.Result{}, nil
 }
 
+func (r *FailoverServiceReconciler) handleFailedAction(ctx context.Context, fs *failoverv1alpha1.FailoverService, currentAction *failoverv1alpha1.FailoverAction, result *failoverv1alpha1.ActionResult, transition *failoverv1alpha1.TransitionStatus) (ctrl.Result, error) {
+	if retried, err := r.retryFailedTargetVerification(ctx, fs, result); retried || err != nil {
+		return ctrl.Result{Requeue: retried}, err
+	}
+	if currentAction.IgnoreFailure && !currentAction.Required && currentAction.TCPDisconnect == nil {
+		result.Status = failoverv1alpha1.ActionStatusSkipped
+		now := metav1.Now()
+		result.CompletedAt = &now
+		transition.CurrentActionIndex++
+		if err := r.Status().Update(ctx, fs); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{Requeue: true}, nil
+	}
+
+	r.updateFailoverEvent(ctx, fs, failoverv1alpha1.EventOutcomeFailed)
+	changed := meta.SetStatusCondition(&fs.Status.Conditions, metav1.Condition{
+		Type:               failoverv1alpha1.ConditionActionFailed,
+		Status:             metav1.ConditionTrue,
+		ObservedGeneration: fs.Generation,
+		LastTransitionTime: metav1.Now(),
+		Reason:             "ActionFailed",
+		Message:            fmt.Sprintf("Action %q failed: %s", currentAction.Name, result.Message),
+	})
+	if changed {
+		return ctrl.Result{}, r.Status().Update(ctx, fs)
+	}
+	return ctrl.Result{}, nil
+}
+
 // actionRequeueInterval returns the appropriate requeue interval for this action type.
 func (r *FailoverServiceReconciler) actionRequeueInterval(currentAction *failoverv1alpha1.FailoverAction) time.Duration {
 	// Per-action override
@@ -660,6 +666,9 @@ func (r *FailoverServiceReconciler) runAction(
 	if transition.Operation != nil {
 		// Pre- and post-publication Jobs have independent indices.
 		namePrefix = fmt.Sprintf("%s-%s", namePrefix, strings.ToLower(string(transition.Phase)))
+	}
+	if transition.FailedTargetVerification != nil && currentAction.Name == verifyTargetActionName {
+		namePrefix += "-retry"
 	}
 	// Pass owner reference and transition start time via context
 	ownerRef := metav1.NewControllerRef(fs, failoverv1alpha1.GroupVersion.WithKind("FailoverService"))
@@ -1478,6 +1487,7 @@ func (r *FailoverServiceReconciler) updateFailoverEvent(ctx context.Context, fs 
 
 	event.Status.PreActionResults = fs.Status.Transition.PreActionResults
 	event.Status.PostActionResults = fs.Status.Transition.PostActionResults
+	event.Status.FailedTargetVerification = fs.Status.Transition.FailedTargetVerification
 	event.Status.ConnectionKillResult = fs.Status.Transition.ConnectionKill
 	event.Status.EmergencyRecovery = fs.Status.Transition.EmergencyRecovery
 	event.Status.PeerAliasesDeferred = fs.Status.PeerAliasesPending
@@ -1581,6 +1591,9 @@ func (r *FailoverServiceReconciler) cleanupTransitionJobs(ctx context.Context, f
 	owner := metav1.NewControllerRef(fs, failoverv1alpha1.GroupVersion.WithKind("FailoverService"))
 	jobCtx := action.ContextWithOwnerRef(ctx, owner)
 	allResults := append(fs.Status.Transition.PreActionResults, fs.Status.Transition.PostActionResults...)
+	if failed := fs.Status.Transition.FailedTargetVerification; failed != nil {
+		allResults = append(allResults, *failed)
+	}
 	for _, result := range allResults {
 		if result.JobName != "" {
 			if err := r.ActionExecutor.Cleanup(jobCtx, result.JobName, fs.Namespace, result.JobCluster); err != nil {

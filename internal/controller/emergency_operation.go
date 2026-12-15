@@ -23,6 +23,8 @@ import (
 const (
 	recoveryPointActionIndex = 1
 	emergencyApprovalIndex   = recoveryPointActionIndex + 1
+	verifyTargetActionIndex  = 4
+	verifyTargetActionName   = "verify-target"
 
 	operationTokenEnv = "KFM_OPERATION_TOKEN"
 	sourceSiteEnv     = "KFM_SOURCE_SITE"
@@ -50,8 +52,35 @@ func emergencyHooks(workflow *failover.EmergencyWorkflow) *failover.TransitionAc
 		{Name: "record-recovery-point", Job: &workflow.RecordRecoveryPoint, Required: true},
 		{Name: "verify-source-fence", Job: &workflow.VerifySourceFence, Required: true},
 		{Name: "promote-target", Job: &workflow.PromoteTarget, Required: true},
-		{Name: "verify-target", Job: &workflow.VerifyTarget, Required: true},
+		{Name: verifyTargetActionName, Job: &workflow.VerifyTarget, Required: true},
 	}}
+}
+
+func (r *FailoverServiceReconciler) retryFailedTargetVerification(ctx context.Context, fs *failover.FailoverService, result *failover.ActionResult) (bool, error) {
+	transition := fs.Status.Transition
+	if transition == nil || transition.Operation == nil || transition.Operation.Mode != failover.OperationModeEmergency ||
+		transition.Phase != failover.PhaseExecutingPreActions || transition.CurrentActionIndex != verifyTargetActionIndex ||
+		result.Name != verifyTargetActionName || result.JobName == "" || transition.FailedTargetVerification != nil ||
+		transition.EmergencyRecovery == nil || transition.EmergencyRecovery.ApprovedAt == nil {
+		return false, nil
+	}
+	// Only retry a terminated Job belonging to this profile. A transport failure
+	// can leave the original Job running, in which case starting another is unsafe.
+	job := &batchv1.Job{}
+	if err := r.Get(ctx, client.ObjectKey{Namespace: fs.Namespace, Name: result.JobName}, job); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	failed := slices.ContainsFunc(job.Status.Conditions, func(condition batchv1.JobCondition) bool {
+		return condition.Type == batchv1.JobFailed && condition.Status == corev1.ConditionTrue
+	})
+	if !metav1.IsControlledBy(job, fs) || !failed || job.Status.Active != 0 {
+		return false, nil
+	}
+	// Commit the attempt and the replacement together before starting the new Job.
+	transition.FailedTargetVerification = result.DeepCopy()
+	*result = failover.ActionResult{Name: verifyTargetActionName, Status: failover.ActionStatusPending}
+	meta.RemoveStatusCondition(&fs.Status.Conditions, failover.ConditionActionFailed)
+	return true, r.Status().Update(ctx, fs)
 }
 
 func (r *FailoverServiceReconciler) checkLocalAliasesOnly(fs *failover.FailoverService, active bool) bool {
@@ -248,7 +277,12 @@ func (r *FailoverServiceReconciler) checkpointEmergencyEvent(ctx context.Context
 	if err := validateEmergencyEvent(event, fs, transition.Operation); err != nil {
 		return err
 	}
-	if event.Status.Outcome != "" && event.Status.Outcome != failover.EventOutcomeInProgress {
+	// A controller upgrade can encounter an event halted at the original attempt.
+	// Only accept that checkpoint when it records the failed Job we actually retried.
+	retriedFailure := event.Status.Outcome == failover.EventOutcomeFailed && transition.FailedTargetVerification != nil &&
+		len(event.Status.PreActionResults) > verifyTargetActionIndex &&
+		equality.Semantic.DeepEqual(event.Status.PreActionResults[verifyTargetActionIndex], *transition.FailedTargetVerification)
+	if event.Status.Outcome != "" && event.Status.Outcome != failover.EventOutcomeInProgress && !retriedFailure {
 		return fmt.Errorf("emergency event %s already has outcome %s", event.Name, event.Status.Outcome)
 	}
 	// Persist the evidence before retiring the transition. The event remains in
@@ -256,7 +290,8 @@ func (r *FailoverServiceReconciler) checkpointEmergencyEvent(ctx context.Context
 	status := failover.FailoverEventStatus{
 		StartedAt: transition.StartedAt, Outcome: failover.EventOutcomeInProgress,
 		PreActionResults: transition.PreActionResults, EmergencyRecovery: transition.EmergencyRecovery,
-		PeerAliasesDeferred: fs.Status.PeerAliasesPending, ActiveGenerationBefore: fs.Status.ActiveGeneration,
+		FailedTargetVerification: transition.FailedTargetVerification,
+		PeerAliasesDeferred:      fs.Status.PeerAliasesPending, ActiveGenerationBefore: fs.Status.ActiveGeneration,
 	}
 	if equality.Semantic.DeepEqual(event.Status, status) {
 		return nil
