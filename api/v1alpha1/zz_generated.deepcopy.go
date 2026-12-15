@@ -359,6 +359,11 @@ func (in *FailoverEventStatus) DeepCopyInto(out *FailoverEventStatus) {
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
 	}
+	if in.FailedTargetVerification != nil {
+		in, out := &in.FailedTargetVerification, &out.FailedTargetVerification
+		*out = new(ActionResult)
+		(*in).DeepCopyInto(*out)
+	}
 	if in.PostActionResults != nil {
 		in, out := &in.PostActionResults, &out.PostActionResults
 		*out = make([]ActionResult, len(*in))
@@ -938,6 +943,11 @@ func (in *TransitionStatus) DeepCopyInto(out *TransitionStatus) {
 		for i := range *in {
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
+	}
+	if in.FailedTargetVerification != nil {
+		in, out := &in.FailedTargetVerification, &out.FailedTargetVerification
+		*out = new(ActionResult)
+		(*in).DeepCopyInto(*out)
 	}
 	if in.PostActionResults != nil {
 		in, out := &in.PostActionResults, &out.PostActionResults

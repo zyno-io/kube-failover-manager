@@ -338,7 +338,11 @@ changes and promotion must be safe to retry.
 4. Check the final event, the verification Jobs, and the published
    service. An emergency takes the same one-operation slot as a planned
    run. A missing or mismatched approval leaves the request waiting.
-   Failed Jobs halt the workflow and cannot be force-advanced.
+   A terminal `verifyTarget` Job failure gets one new Job under the same operation
+   and approved recovery point. The verification must be safe to repeat.
+   KFM keeps the first attempt in `failedTargetVerification` and waits for the
+   replacement Job before publishing the target. A second failure or a failure
+   of any earlier Job halts the workflow. Emergency actions cannot be force-advanced.
 
 KFM saves the approved point and action results to the FailoverEvent before
 retiring the transition. If the controller restarts after committing the new

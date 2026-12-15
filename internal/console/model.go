@@ -103,9 +103,14 @@ func revision(fs *failover.FailoverService) string {
 	return strconv.Quote(fs.ResourceVersion)
 }
 
-func actions(pre, post []failover.ActionResult) []action {
-	results := make([]action, 0, len(pre)+len(post))
+func actions(pre, post []failover.ActionResult, failedVerification *failover.ActionResult) []action {
+	results := make([]action, 0, len(pre)+len(post)+1)
 	for i, result := range pre {
+		if failedVerification != nil && result.Name == failedVerification.Name {
+			attempt := actionView("pre-attempt", i, failover.PhaseExecutingPreActions, *failedVerification)
+			attempt.Label += " (first attempt)"
+			results = append(results, attempt)
+		}
 		results = append(results, actionView("pre", i, failover.PhaseExecutingPreActions, result))
 	}
 	for i, result := range post {
@@ -153,7 +158,7 @@ func liveOperation(fs *failover.FailoverService, now time.Time) *operation {
 			RequestedAt: operationTime(req, start), StartedAt: transition.StartedAt,
 			ActiveGenerationBefore: fs.Status.ActiveGeneration, Revision: revision(fs),
 			EmergencyRecovery: transition.EmergencyRecovery,
-			Actions:           actions(transition.PreActionResults, transition.PostActionResults),
+			Actions:           actions(transition.PreActionResults, transition.PostActionResults, transition.FailedTargetVerification),
 		}
 	}
 	if req := queuedRequest(fs); req != nil {
@@ -236,7 +241,8 @@ func eventOperation(event *failover.FailoverEvent) *operation {
 		ID: operationID(req), Mode: req.Mode, Target: req.Target, State: state,
 		RequestedAt: operationTime(req, event.CreationTimestamp.Time), StartedAt: event.Status.StartedAt, CompletedAt: event.Status.CompletedAt,
 		ActiveGenerationBefore: event.Status.ActiveGenerationBefore, ActiveGenerationAfter: &generation,
-		EmergencyRecovery: event.Status.EmergencyRecovery, Actions: actions(event.Status.PreActionResults, event.Status.PostActionResults),
+		EmergencyRecovery: event.Status.EmergencyRecovery,
+		Actions:           actions(event.Status.PreActionResults, event.Status.PostActionResults, event.Status.FailedTargetVerification),
 	}
 }
 

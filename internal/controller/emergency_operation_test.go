@@ -56,9 +56,8 @@ var _ = Describe("Emergency operations", func() {
 		Expect(r.validateEmergencyProfile(fs, directionFailover)).To(Succeed())
 	})
 
-	It("requires exact recovery-point approval and a fresh fence check before publishing locally with the peer API down", func() {
+	DescribeTable("requires exact recovery-point approval and verified target before publishing with the peer API down", func(name string, failedVerifications int) {
 		ctx := context.Background()
-		const name = "emergency-postgres"
 		const primary = "postgres-pri.example.test"
 		const standby = "postgres-fo.example.test"
 		const position = "timeline 3 at 0/16B8C50 ($(KFM_SOURCE_SITE))"
@@ -152,6 +151,16 @@ var _ = Describe("Emergency operations", func() {
 			}
 			Expect(k8sClient.Status().Update(ctx, job)).To(Succeed())
 		}
+		failVerification := func(job *batchv1.Job) {
+			now := metav1.Now()
+			job.Status.StartTime = &now
+			job.Status.Failed = 1
+			job.Status.Conditions = []batchv1.JobCondition{
+				{Type: batchv1.JobFailureTarget, Status: corev1.ConditionTrue, Message: "target verification failed"},
+				{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Message: "target verification failed"},
+			}
+			Expect(k8sClient.Status().Update(ctx, job)).To(Succeed())
+		}
 
 		reconcile()
 		token := fs.Status.OperationToken
@@ -226,10 +235,55 @@ var _ = Describe("Emergency operations", func() {
 		succeed(promote)
 		verify := nextJob("verify:1")
 		Expect(address(k8sClient)).To(Equal(primary))
-		succeed(verify)
-
 		event := &failover.FailoverEvent{}
 		eventKey := client.ObjectKey{Namespace: key.Namespace, Name: eventName}
+		if failedVerifications > 0 {
+			failVerification(verify)
+			for range 4 {
+				reconcile()
+				if fs.Status.Transition.FailedTargetVerification != nil {
+					break
+				}
+			}
+			Expect(fs.Status.Transition.FailedTargetVerification).NotTo(BeNil())
+			Expect(fs.Status.Transition.FailedTargetVerification.JobName).To(Equal(verify.Name))
+			Expect(fs.Status.Transition.EmergencyRecovery.ID).To(Equal(point.ID))
+			Expect(address(k8sClient)).To(Equal(primary))
+			Expect(runningJobs()).To(BeEmpty())
+
+			// The new controller must resume the same request and reject a competing one.
+			r = newCoordinator()
+			fs.Spec.Operation = &failover.OperationRequest{
+				Mode: failover.OperationModePlanned, Target: failover.OperationTargetFailover, Token: token,
+			}
+			Expect(k8sClient.Update(ctx, fs)).To(Succeed())
+			reconcile()
+			Expect(meta.FindStatusCondition(fs.Status.Conditions, operationAcceptedCondition).Reason).To(Equal("OperationInProgress"))
+			fs.Spec.Operation = fs.Status.Transition.Operation.DeepCopy()
+			Expect(k8sClient.Update(ctx, fs)).To(Succeed())
+			retry := nextJob("verify:1")
+			Expect(retry.Name).NotTo(Equal(verify.Name))
+			Expect(retry.Spec.Template.Spec.Containers[0].Env).To(Equal(verify.Spec.Template.Spec.Containers[0].Env))
+			Expect(address(k8sClient)).To(Equal(primary))
+			if failedVerifications > 1 {
+				failVerification(retry)
+				for range 6 {
+					reconcile()
+				}
+				Expect(address(k8sClient)).To(Equal(primary))
+				Expect(runningJobs()).To(BeEmpty())
+				Expect(meta.IsStatusConditionTrue(fs.Status.Conditions, failover.ConditionActionFailed)).To(BeTrue())
+				Expect(k8sClient.Get(ctx, eventKey, event)).To(Succeed())
+				Expect(event.Status.Outcome).To(Equal(failover.EventOutcomeFailed))
+				Expect(event.Status.FailedTargetVerification.JobName).To(Equal(verify.Name))
+				Expect(event.Status.PreActionResults[verifyTargetActionIndex].JobName).To(Equal(retry.Name))
+				return
+			}
+			succeed(retry)
+		} else {
+			succeed(verify)
+		}
+
 		Expect(k8sClient.Get(ctx, eventKey, event)).To(Succeed())
 		Expect(k8sClient.Delete(ctx, event)).To(Succeed())
 		for range 7 {
@@ -257,6 +311,11 @@ var _ = Describe("Emergency operations", func() {
 		Expect(k8sClient.Get(ctx, eventKey, event)).To(Succeed())
 		Expect(event.Status.Outcome).To(Equal(failover.EventOutcomeSucceeded))
 		Expect(event.Status.ActiveGenerationAfter).To(Equal(fs.Status.ActiveGeneration))
+		if failedVerifications > 0 {
+			Expect(event.Status.FailedTargetVerification).NotTo(BeNil())
+			Expect(event.Status.FailedTargetVerification.JobName).To(Equal(verify.Name))
+			Expect(event.Status.FailedTargetVerification.Status).To(Equal(failover.ActionStatusFailed))
+		}
 
 		fs.Spec.Operation = &failover.OperationRequest{
 			Mode: failover.OperationModePlanned, Target: failover.OperationTargetPrimary, Token: fs.Status.OperationToken,
@@ -273,7 +332,11 @@ var _ = Describe("Emergency operations", func() {
 		reconcile()
 		Expect(address(peer.Client)).To(Equal(standby))
 		Expect(fs.Status.PeerAliasesPending).To(BeFalse())
-	})
+	},
+		Entry("with a successful first attempt", "emergency-postgres", 0),
+		Entry("with one failed and one successful verification", "emergency-retry", 1),
+		Entry("with two failed verifications", "emergency-repeat-failure", 2),
+	)
 
 	It("retains a terminating profile until its deferred peer alias points to the verified site", func() {
 		ctx := context.Background()

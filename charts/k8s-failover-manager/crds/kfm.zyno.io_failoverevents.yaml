@@ -187,6 +187,46 @@ spec:
                 - position
                 - possibleDataLoss
                 type: object
+              failedTargetVerification:
+                description: failedTargetVerification retains the failed verification
+                  when Emergency recovery was retried.
+                properties:
+                  completedAt:
+                    description: completedAt is when this action finished.
+                    format: date-time
+                    type: string
+                  jobCluster:
+                    description: jobCluster is the site where this Job ran.
+                    enum:
+                    - Primary
+                    - Failover
+                    type: string
+                  jobName:
+                    description: jobName is the name of the Job created for job-type
+                      actions.
+                    type: string
+                  message:
+                    description: message contains additional details.
+                    type: string
+                  name:
+                    description: name is the action name.
+                    type: string
+                  retryCount:
+                    description: retryCount tracks how many transient errors have
+                      occurred for this action.
+                    type: integer
+                  startedAt:
+                    description: startedAt is when this action started.
+                    format: date-time
+                    type: string
+                  status:
+                    description: 'status is one of: Pending, Running, Succeeded, Failed,
+                      Skipped.'
+                    type: string
+                required:
+                - name
+                - status
+                type: object
               outcome:
                 description: 'outcome is the result of the transition: Succeeded,
                   Failed, ForceAdvanced, or InProgress.'

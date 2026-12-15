@@ -61,6 +61,10 @@ type FailoverEventStatus struct {
 	// +optional
 	PreActionResults []ActionResult `json:"preActionResults,omitempty"`
 
+	// failedTargetVerification retains the failed verification when Emergency recovery was retried.
+	// +optional
+	FailedTargetVerification *ActionResult `json:"failedTargetVerification,omitempty"`
+
 	// postActionResults tracks the status of each post-action.
 	// +optional
 	PostActionResults []ActionResult `json:"postActionResults,omitempty"`
