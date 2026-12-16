@@ -1,0 +1,95 @@
+package workerautoscaler
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
+)
+
+type phase string
+
+const (
+	queued    phase = "Queued"
+	creating  phase = "Creating"
+	booting   phase = "Booting"
+	admitting phase = "Admitting"
+	ready     phase = "Ready"
+	deleting  phase = "Deleting"
+)
+
+type Machine struct {
+	ID         string    `json:"id"`
+	Provider   string    `json:"provider"`
+	Pool       string    `json:"pool"`
+	Revision   string    `json:"revision"`
+	Name       string    `json:"name"`
+	InstanceID string    `json:"instanceID,omitempty"`
+	BootID     string    `json:"preDetachBootID,omitempty"`
+	NodeUID    types.UID `json:"nodeUID,omitempty"`
+	Phase      phase     `json:"phase"`
+	Since      time.Time `json:"since"`
+	Reason     string    `json:"reason,omitempty"`
+}
+
+func (m Machine) providerID() string { return m.Provider + "://" + m.InstanceID }
+
+type State struct {
+	ClusterID string    `json:"clusterID"`
+	Machines  []Machine `json:"machines"`
+}
+
+func (s *State) target(pool string) int {
+	count := 0
+	for _, machine := range s.Machines {
+		if machine.Pool == pool && machine.Phase != deleting {
+			count++
+		}
+	}
+	return count
+}
+
+type Store interface {
+	Read(context.Context) (State, string, error)
+	Save(context.Context, State, string) error
+}
+
+// ConfigMapStore requires a provisioned inventory. A missing ledger must never
+// be interpreted as empty after a controller has created workers.
+type ConfigMapStore struct {
+	Client coreclient.ConfigMapInterface
+	Name   string
+}
+
+func (s ConfigMapStore) Read(ctx context.Context) (State, string, error) {
+	var state State
+	cm, err := s.Client.Get(ctx, s.Name, metav1.GetOptions{})
+	if err != nil {
+		return state, "", err
+	}
+	if err := json.Unmarshal([]byte(cm.Data["inventory.json"]), &state); err != nil {
+		return state, "", fmt.Errorf("decode worker inventory: %w", err)
+	}
+	return state, cm.ResourceVersion, nil
+}
+
+func (s ConfigMapStore) Save(ctx context.Context, state State, version string) error {
+	data, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	cm, err := s.Client.Get(ctx, s.Name, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if cm.ResourceVersion != version {
+		return fmt.Errorf("worker inventory version changed")
+	}
+	cm.Data["inventory.json"] = string(data)
+	_, err = s.Client.Update(ctx, cm, metav1.UpdateOptions{})
+	return err
+}

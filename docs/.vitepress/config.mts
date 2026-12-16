@@ -29,6 +29,7 @@ export default defineConfig({
           text: "Core Concepts",
           items: [
             { text: "Actions", link: "/guide/actions" },
+            { text: "Worker autoscaling", link: "/guide/worker-autoscaling" },
             {
               text: "Connection Killer",
               link: "/guide/connection-killer",
