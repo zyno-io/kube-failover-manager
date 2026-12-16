@@ -23,17 +23,18 @@ const (
 )
 
 type Machine struct {
-	ID         string    `json:"id"`
-	Provider   string    `json:"provider"`
-	Pool       string    `json:"pool"`
-	Revision   string    `json:"revision"`
-	Name       string    `json:"name"`
-	InstanceID string    `json:"instanceID,omitempty"`
-	BootID     string    `json:"preDetachBootID,omitempty"`
-	NodeUID    types.UID `json:"nodeUID,omitempty"`
-	Phase      phase     `json:"phase"`
-	Since      time.Time `json:"since"`
-	Reason     string    `json:"reason,omitempty"`
+	ID            string    `json:"id"`
+	Provider      string    `json:"provider"`
+	Pool          string    `json:"pool"`
+	Revision      string    `json:"revision"`
+	Name          string    `json:"name"`
+	InstanceID    string    `json:"instanceID,omitempty"`
+	ConfigApplied bool      `json:"configApplied,omitempty"`
+	BootID        string    `json:"preDetachBootID,omitempty"`
+	NodeUID       types.UID `json:"nodeUID,omitempty"`
+	Phase         phase     `json:"phase"`
+	Since         time.Time `json:"since"`
+	Reason        string    `json:"reason,omitempty"`
 }
 
 func (m Machine) providerID() string { return m.Provider + "://" + m.InstanceID }

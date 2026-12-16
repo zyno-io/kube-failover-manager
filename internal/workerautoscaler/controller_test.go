@@ -219,6 +219,16 @@ func TestDeleteWaitsForPodsAndBothStorageAuthorities(t *testing.T) {
 	if err := pods.Delete(ctx, "terminating", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	finished := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "completed-job", Namespace: "work"},
+		Spec:       corev1.PodSpec{NodeName: m.Name, Containers: []corev1.Container{{Name: "job"}}},
+		Status: corev1.PodStatus{Phase: corev1.PodSucceeded, ContainerStatuses: []corev1.ContainerStatus{{
+			Name: "job", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{}},
+		}}},
+	}
+	if _, err := pods.Create(ctx, finished, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	attachments := client.StorageV1().VolumeAttachments()
 	if _, err := attachments.Create(ctx, &storagev1.VolumeAttachment{ObjectMeta: metav1.ObjectMeta{Name: "still-mounted"},
 		Spec: storagev1.VolumeAttachmentSpec{NodeName: m.Name}}, metav1.CreateOptions{}); err != nil {

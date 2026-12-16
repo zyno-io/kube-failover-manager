@@ -155,7 +155,8 @@ starting queued creates.
 
 After CA drains a worker, KFM rechecks its Node UID, provider ID, cordon,
 readiness, pool floor and protection annotation. Only named, currently
-owned infrastructure DaemonSet Pods may remain. KFM also checks
+owned infrastructure DaemonSet Pods and terminal Pods with confirmed
+container exits may remain. KFM also checks
 Kubernetes VolumeAttachments and Vultr block inventory. It waits for
 Vultr-confirmed instance absence before deleting the Kubernetes Node with
 a UID precondition. Kubernetes owns Pod termination policy. Workload PVCs

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -69,25 +70,42 @@ func (t TalosEnrollment) Apply(ctx context.Context, p Pool, m Machine, instance 
 	if err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(t.RuntimeDir, "worker-patch-*.json")
+	// Kubernetes can swap the mounted Secret between the digest check and
+	// talosctl opening the file. Apply the exact worker bytes we checked.
+	verified, err := writePrivateFile(t.RuntimeDir, "worker-config-*.yaml", config)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(temp.Name()) }()
-	_, writeErr := temp.Write(patch)
-	closeErr := temp.Close()
-	if writeErr != nil || closeErr != nil {
-		return fmt.Errorf("write Talos worker patch failed")
+	defer func() { _ = os.Remove(verified) }()
+	overlay, err := writePrivateFile(t.RuntimeDir, "worker-patch-*.yaml", patch)
+	if err != nil {
+		return err
 	}
+	defer func() { _ = os.Remove(overlay) }()
 	bounded, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(bounded, t.Binary, "apply-config", "--insecure", "--nodes", instance.Address.String(),
-		"--cert-fingerprint", proof.Fingerprint, "--file", file, "--config-patch", "@"+temp.Name())
+		"--cert-fingerprint", proof.Fingerprint, "--file", verified, "--config-patch", "@"+overlay)
 	if err := cmd.Run(); err != nil {
 		// Talos CLI output may contain parts of the worker configuration.
 		return fmt.Errorf("apply Talos configuration to the attested worker: %w", err)
 	}
 	return nil
+}
+
+func writePrivateFile(directory, pattern string, data []byte) (string, error) {
+	file, err := os.CreateTemp(directory, pattern)
+	if err != nil {
+		return "", err
+	}
+	name := file.Name()
+	_, writeErr := file.Write(data)
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		_ = os.Remove(name)
+		return "", errors.Join(writeErr, closeErr)
+	}
+	return name, nil
 }
 
 func workerPatch(config []byte, p Pool, m Machine) ([]byte, error) {

@@ -22,13 +22,14 @@ func (c *Controller) enroll(ctx context.Context, p Pool, provider Provider, m *M
 			m.Reason = "BootTimedOut"
 			return nil
 		}
-		if m.Reason == "WaitingForNodeRegistration" {
+		if m.ConfigApplied {
+			m.Reason = "WaitingForNodeRegistration"
 			return nil
 		}
 		if err := c.enrollment.Apply(ctx, p, *m, instance); err != nil {
 			return err
 		}
-		m.Reason = "WaitingForNodeRegistration"
+		m.ConfigApplied, m.Reason = true, "WaitingForNodeRegistration"
 		return nil
 	}
 	if err != nil {
@@ -232,12 +233,15 @@ func (c *Controller) drained(ctx context.Context, p Pool, m Machine) error {
 		return err
 	}
 	for _, pod := range pods {
+		if podTerminated(&pod) {
+			continue
+		}
 		allowed, err := c.infrastructurePod(ctx, p, &pod)
 		if err != nil {
 			return err
 		}
 		if !allowed {
-			return fmt.Errorf("waiting for Kubernetes to remove Pod %s/%s", pod.Namespace, pod.Name)
+			return fmt.Errorf("waiting for Kubernetes to terminate Pod %s/%s", pod.Namespace, pod.Name)
 		}
 	}
 	attachments, err := c.kube.StorageV1().VolumeAttachments().List(ctx, metav1.ListOptions{})
@@ -250,4 +254,32 @@ func (c *Controller) drained(ctx context.Context, p Pool, m Machine) error {
 		}
 	}
 	return nil
+}
+
+// A retained terminal Job Pod can be ignored only if Kubernetes reports that
+// every container has exited. Pod phase alone can be assigned by a controller
+// when a node disappears and does not establish that its workloads stopped.
+func podTerminated(p *corev1.Pod) bool {
+	if p.Status.Phase != corev1.PodSucceeded && p.Status.Phase != corev1.PodFailed {
+		return false
+	}
+	if p.Status.Reason == "NodeLost" || len(p.Spec.Containers) == 0 {
+		return false
+	}
+	return allContainersTerminated(p.Spec.Containers, p.Status.ContainerStatuses) &&
+		allContainersTerminated(p.Spec.InitContainers, p.Status.InitContainerStatuses) &&
+		len(p.Spec.EphemeralContainers) == len(p.Status.EphemeralContainerStatuses) &&
+		!slices.ContainsFunc(p.Status.EphemeralContainerStatuses, func(status corev1.ContainerStatus) bool {
+			return status.State.Terminated == nil || !slices.ContainsFunc(p.Spec.EphemeralContainers, func(container corev1.EphemeralContainer) bool {
+				return container.Name == status.Name
+			})
+		})
+}
+
+func allContainersTerminated(containers []corev1.Container, statuses []corev1.ContainerStatus) bool {
+	return !slices.ContainsFunc(containers, func(container corev1.Container) bool {
+		return !slices.ContainsFunc(statuses, func(status corev1.ContainerStatus) bool {
+			return status.Name == container.Name && status.State.Terminated != nil
+		})
+	})
 }
