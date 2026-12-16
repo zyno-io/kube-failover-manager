@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	ca "k8s.io/autoscaler/cluster-autoscaler/cloudprovider/externalgrpc/protos"
 	"k8s.io/client-go/kubernetes/fake"
 	kubetesting "k8s.io/client-go/testing"
@@ -404,5 +405,56 @@ func TestReclaimOfTimedOutUnregisteredWorkerStopsOnLateRegistration(t *testing.T
 	final, _, err := c.state(ctx)
 	if err != nil || len(final.Machines) != 0 {
 		t.Fatalf("reclamation did not release inventory: %+v %v", final, err)
+	}
+}
+
+func TestAutoscalerCanQueueASecondWorkerReclamation(t *testing.T) {
+	c, _, client := newFixture(t)
+	ctx := t.Context()
+	pool := testPool()
+	if err := c.increase(ctx, pool.ID, 2); err != nil {
+		t.Fatal(err)
+	}
+	state, version, err := c.state(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := client.CoreV1().Nodes()
+	for index := range state.Machines {
+		m := &state.Machines[index]
+		m.Phase, m.NodeUID, m.InstanceID, m.Since = ready, types.UID(m.ID), m.ID, time.Now().Add(-time.Hour)
+		node := &corev1.Node{
+			ObjectMeta: metav1.ObjectMeta{Name: m.Name, UID: m.NodeUID, Labels: map[string]string{PoolLabel: pool.ID}},
+			Spec:       corev1.NodeSpec{ProviderID: m.providerID(), Unschedulable: true},
+			Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}},
+		}
+		if _, err := nodes.Create(ctx, node, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.store.Save(ctx, state, version); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range state.Machines {
+		if err := c.remove(ctx, pool.ID, nodeRef{Name: m.Name, ProviderID: m.providerID()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accepted, _, err := c.state(ctx)
+	if err != nil || accepted.target(pool.ID) != 0 ||
+		accepted.Machines[0].Phase != deleting || accepted.Machines[1].Phase != removalQueued {
+		t.Fatalf("expected one active and one queued commitment: %+v %v", accepted, err)
+	}
+	if err := c.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if current(t, c).Phase != removalQueued {
+		t.Fatal("second worker advanced before the first removal finished")
+	}
+	if err := c.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if current(t, c).Phase != deleting {
+		t.Fatal("second worker was not promoted after first removal")
 	}
 }

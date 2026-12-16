@@ -241,12 +241,12 @@ func (c *WorkerClient) BootMediaAttached(ctx context.Context, p worker.Pool, m w
 			return false, nil
 		}
 		fallthrough
-	case "attached":
+	case "attached", "isomounted":
 		if result.ISO.ID != p.ISOID {
 			return false, fmt.Errorf("attached Vultr ISO does not match the pool profile")
 		}
 		return true, nil
-	case "none", "detached":
+	case "none", "detached", "isounmounted":
 		if result.ISO.ID == "" {
 			return false, nil
 		}

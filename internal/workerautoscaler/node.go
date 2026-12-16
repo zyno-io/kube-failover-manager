@@ -263,7 +263,7 @@ func (c *Controller) unregisteredSafe(ctx context.Context, m Machine) error {
 		return err
 	}
 	if len(pods) != 0 {
-		return fmt.Errorf("Pods still target the unregistered worker")
+		return fmt.Errorf("one or more Pods still target the unregistered worker")
 	}
 	return c.verifyNoVolumeAttachments(ctx, m.Name)
 }

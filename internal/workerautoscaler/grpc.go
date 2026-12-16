@@ -115,7 +115,7 @@ func (s *cloudProvider) NodeGroupNodes(ctx context.Context, request *ca.NodeGrou
 		switch m.Phase {
 		case ready:
 			instanceState = ca.InstanceStatus_instanceRunning
-		case deleting, abandoning:
+		case deleting, abandoning, removalQueued, abandonQueued:
 			instanceState = ca.InstanceStatus_instanceDeleting
 		}
 		response.Instances = append(response.Instances, &ca.Instance{

@@ -71,3 +71,39 @@ func TestWorkerProviderUsesVPCAndRejectsForeignInventory(t *testing.T) {
 		t.Fatal("cluster ownership mismatch should block adoption")
 	}
 }
+
+func TestBootMediaStatusUsesObservedVultrStates(t *testing.T) {
+	pool := worker.Pool{ISOID: "expected-iso"}
+	machine := worker.Machine{InstanceID: "observed-worker"}
+	cases := []struct {
+		name      string
+		state     string
+		id        string
+		attached  bool
+		wantError bool
+	}{
+		{name: "mounted", state: "isomounted", id: pool.ISOID, attached: true},
+		{name: "unmounted", state: "isounmounted"},
+		{name: "empty ready", state: "ready"},
+		{name: "unexpected ISO", state: "isomounted", id: "other-iso", wantError: true},
+		{name: "transition", state: "ismounting", id: pool.ISOID, wantError: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/v2/instances/observed-worker/iso" {
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"iso_status":{"state":%q,"iso_id":%q}}`, tc.state, tc.id)
+			}))
+			defer server.Close()
+			api := NewWorkerClient("test-token", "edge")
+			api.baseURL = server.URL + "/v2"
+			attached, err := api.BootMediaAttached(t.Context(), pool, machine)
+			if attached != tc.attached || (err != nil) != tc.wantError {
+				t.Fatalf("BootMediaAttached = %v, %v; expected attached=%v error=%v", attached, err, tc.attached, tc.wantError)
+			}
+		})
+	}
+}

@@ -153,7 +153,8 @@ control for stopping eviction. `pauseRemoval` stops KFM from issuing
 provider deletions. `pauseGrowth` stops KFM from committing new requests or
 starting queued creates.
 
-After CA drains a worker, KFM rechecks its Node UID, provider ID, cordon,
+KFM queues accepted removals and processes one provider deletion at a
+time. After CA drains a worker, KFM rechecks its Node UID, provider ID, cordon,
 readiness, pool floor and protection annotation. Only named, currently
 owned infrastructure DaemonSet Pods and terminal Pods with confirmed
 container exits may remain. KFM also checks

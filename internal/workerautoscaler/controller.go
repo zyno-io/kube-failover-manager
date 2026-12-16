@@ -162,9 +162,6 @@ func (c *Controller) remove(ctx context.Context, id string, ref nodeRef) error {
 		if c.config.PauseRemoval {
 			return false, errLimit
 		}
-		if slices.ContainsFunc(state.Machines, Machine.removing) {
-			return false, fmt.Errorf("%w: another worker removal is in progress", errUnsafe)
-		}
 		if ref.Name == ref.ProviderID {
 			if m.Phase != booting || time.Since(m.Since) <= pool.timeout() {
 				return false, fmt.Errorf("%w: worker has not exceeded its boot deadline", errUnsafe)
@@ -172,7 +169,7 @@ func (c *Controller) remove(ctx context.Context, id string, ref nodeRef) error {
 			if err := c.unregisteredSafe(ctx, *m); err != nil {
 				return false, fmt.Errorf("%w: %v", errUnsafe, err)
 			}
-			m.Phase, m.Reason = abandoning, ""
+			requestRemoval(state.Machines, m, abandoning, abandonQueued)
 			return true, nil
 		}
 		if state.target(id)-1 < pool.Min {
@@ -184,9 +181,22 @@ func (c *Controller) remove(ctx context.Context, id string, ref nodeRef) error {
 		if err := c.drained(ctx, pool, *m); err != nil {
 			return false, fmt.Errorf("%w: %v", errUnsafe, err)
 		}
-		m.Phase, m.Reason = deleting, ""
+		if err := c.deletionFloor(ctx, pool, *m, *state); err != nil {
+			return false, fmt.Errorf("%w: %v", errUnsafe, err)
+		}
+		requestRemoval(state.Machines, m, deleting, removalQueued)
 		return true, nil
 	})
+}
+
+// CA can submit another drain after the prior target change is visible. Keep
+// the accepted intent while serializing destructive provider work.
+func requestRemoval(machines []Machine, m *Machine, active, waiting phase) {
+	next := active
+	if slices.ContainsFunc(machines, Machine.removing) {
+		next = waiting
+	}
+	m.Phase, m.Reason = next, ""
 }
 
 func (c *Controller) Run(ctx context.Context) {
@@ -210,6 +220,7 @@ func (c *Controller) reconcile(ctx context.Context) error {
 		return err
 	}
 	inFlight := 0
+	removalInProgress := slices.ContainsFunc(state.Machines, Machine.removalStarted)
 	for _, m := range state.Machines {
 		if m.Phase == creating || m.Phase == booting || m.Phase == admitting {
 			inFlight++
@@ -222,6 +233,17 @@ func (c *Controller) reconcile(ctx context.Context) error {
 			return err
 		}
 		provider := c.providers[pool.Provider]
+		if m.Phase == removalQueued || m.Phase == abandonQueued {
+			if removalInProgress || c.config.PauseRemoval {
+				continue
+			}
+			if m.Phase == abandonQueued {
+				m.Phase = abandoning
+			} else {
+				m.Phase = deleting
+			}
+			return c.store.Save(ctx, state, version)
+		}
 		if m.Phase == queued {
 			if inFlight >= c.config.MaxBooting || c.config.PauseGrowth {
 				continue

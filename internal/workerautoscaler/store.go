@@ -16,13 +16,15 @@ import (
 type phase string
 
 const (
-	queued     phase = "Queued"
-	creating   phase = "Creating"
-	booting    phase = "Booting"
-	admitting  phase = "Admitting"
-	ready      phase = "Ready"
-	deleting   phase = "Deleting"
-	abandoning phase = "AbandoningUnregistered"
+	queued        phase = "Queued"
+	creating      phase = "Creating"
+	booting       phase = "Booting"
+	admitting     phase = "Admitting"
+	ready         phase = "Ready"
+	deleting      phase = "Deleting"
+	abandoning    phase = "AbandoningUnregistered"
+	removalQueued phase = "RemovalQueued"
+	abandonQueued phase = "AbandonQueued"
 )
 
 type Machine struct {
@@ -42,7 +44,11 @@ type Machine struct {
 
 func (m Machine) providerID() string { return m.Provider + "://" + m.InstanceID }
 
-func (m Machine) removing() bool { return m.Phase == deleting || m.Phase == abandoning }
+func (m Machine) removalStarted() bool { return m.Phase == deleting || m.Phase == abandoning }
+
+func (m Machine) removing() bool {
+	return m.removalStarted() || m.Phase == removalQueued || m.Phase == abandonQueued
+}
 
 type State struct {
 	ClusterID string    `json:"clusterID"`
