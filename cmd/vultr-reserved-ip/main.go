@@ -72,7 +72,8 @@ func (a api) request(ctx context.Context, method, path string, body []byte, outp
 	started := time.Now()
 	status := 0
 	defer func() {
-		slog.Info("Vultr reservation API request finished", "method", method, "http_status", status, "elapsed_ms", time.Since(started).Milliseconds())
+		slog.Info("Vultr reservation API request finished",
+			"method", method, "http_status", status, "elapsed_ms", time.Since(started).Milliseconds())
 	}()
 	req, err := http.NewRequestWithContext(ctx, method, a.url+path, bytes.NewReader(body))
 	if err != nil {
@@ -149,7 +150,8 @@ func (a api) reconcile(ctx context.Context, t target, claim allocationClaim) (ta
 func run(ctx context.Context, args []string, output io.Writer) (err error) {
 	started := time.Now()
 	defer func() {
-		slog.Info("Vultr reservation runbook finished", "success", err == nil, "elapsed_ms", time.Since(started).Milliseconds())
+		slog.Info("Vultr reservation runbook finished",
+			"success", err == nil, "elapsed_ms", time.Since(started).Milliseconds())
 	}()
 	flags := flag.NewFlagSet("vultr-reserved-ip", flag.ContinueOnError)
 	configPath := flags.String("config", "", "JSON reservation declaration")
