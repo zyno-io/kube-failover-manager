@@ -148,6 +148,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	go api.RunReadinessChecks(ctx)
 	server := &http.Server{
 		Addr: ":8080", Handler: api.Handler(static),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 12 * time.Second,

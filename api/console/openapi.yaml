@@ -400,7 +400,13 @@ components:
         site: { $ref: '#/components/schemas/Site' }
         clusterId: { type: string }
         readiness: { $ref: '#/components/schemas/Readiness' }
-        observedAt: { type: string, format: date-time }
+        observedAt:
+          type: string
+          format: date-time
+          description: Time of the last successful endpoint check, if any.
+        stale:
+          type: boolean
+          description: The readiness value is the last successful observation and could not be refreshed or has expired.
         message: { type: string }
     Service:
       type: object

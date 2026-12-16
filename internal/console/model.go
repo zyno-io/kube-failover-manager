@@ -28,6 +28,7 @@ type siteObservation struct {
 	Readiness  string       `json:"readiness"`
 	Message    string       `json:"message,omitempty"`
 	ObservedAt *metav1.Time `json:"observedAt,omitempty"`
+	Stale      bool         `json:"stale,omitempty"`
 }
 
 type service struct {
@@ -195,7 +196,7 @@ func (s *Server) capability(fs *failover.FailoverService, mode, target string) c
 	return result
 }
 
-func (s *Server) serviceView(ctx context.Context, fs *failover.FailoverService, now time.Time) service {
+func (s *Server) serviceView(fs *failover.FailoverService, now time.Time) service {
 	view := service{
 		Namespace: fs.Namespace, Name: fs.Name, Label: s.profiles[client.ObjectKeyFromObject(fs)],
 		ActiveSite: activeSite(fs), ActiveGeneration: fs.Status.ActiveGeneration,
@@ -219,7 +220,7 @@ func (s *Server) serviceView(ctx context.Context, fs *failover.FailoverService, 
 		if fs.Spec.Emergency != nil && slices.Contains(fs.Spec.Emergency.Targets, site) {
 			view.EmergencyTargets = append(view.EmergencyTargets, s.capability(fs, failover.OperationModeEmergency, site))
 		}
-		view.Sites = append(view.Sites, s.observeSite(ctx, fs, site, view.ActiveSite, view.RequestedSite))
+		view.Sites = append(view.Sites, s.observeSite(client.ObjectKeyFromObject(fs), site, view.ActiveSite, view.RequestedSite, now))
 	}
 	return view
 }

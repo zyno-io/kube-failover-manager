@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -67,6 +68,8 @@ type Server struct {
 	profiles        map[client.ObjectKey]string
 	siteIDs         map[string]string
 	readiness       map[client.ObjectKey]map[string]EndpointCheck
+	readinessMu     sync.RWMutex
+	readinessCache  map[endpointCheckKey]endpointSample
 }
 
 func New(cfg Config) (*Server, error) {
@@ -88,6 +91,7 @@ func New(cfg Config) (*Server, error) {
 		kube: cfg.Kube, authenticate: cfg.Authenticate, origin: cfg.Origin, environment: cfg.Environment,
 		coordinator: controller.FailoverServiceReconciler{ClusterID: cfg.ClusterID, ClusterRole: cfg.ClusterRole},
 		profiles:    cfg.Profiles, siteIDs: cfg.SiteIDs, readiness: cfg.Readiness,
+		readinessCache: make(map[endpointCheckKey]endpointSample),
 	}, nil
 }
 
@@ -220,8 +224,6 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) *failover.Failo
 func (s *Server) listServices(w http.ResponseWriter, r *http.Request, _ Identity) {
 	result := make([]service, 0, len(s.profiles))
 	now := time.Now().UTC()
-	readinessCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-	defer cancel()
 	for key := range s.profiles {
 		fs, err := s.load(r.Context(), key)
 		if errors.Is(err, errUnknownProfile) || apierrors.IsNotFound(err) {
@@ -231,7 +233,7 @@ func (s *Server) listServices(w http.ResponseWriter, r *http.Request, _ Identity
 			unavailable(w, err)
 			return
 		}
-		result = append(result, s.serviceView(readinessCtx, fs, now))
+		result = append(result, s.serviceView(fs, now))
 	}
 	slices.SortFunc(result, func(a, b service) int {
 		return strings.Compare(a.Namespace+"/"+a.Name, b.Namespace+"/"+b.Name)
@@ -242,9 +244,7 @@ func (s *Server) listServices(w http.ResponseWriter, r *http.Request, _ Identity
 func (s *Server) getService(w http.ResponseWriter, r *http.Request, _ Identity) {
 	if fs := s.profile(w, r); fs != nil {
 		w.Header().Set("ETag", revision(fs))
-		readinessCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		defer cancel()
-		write(w, http.StatusOK, s.serviceView(readinessCtx, fs, time.Now().UTC()))
+		write(w, http.StatusOK, s.serviceView(fs, time.Now().UTC()))
 	}
 }
 

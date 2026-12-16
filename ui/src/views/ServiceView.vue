@@ -147,7 +147,7 @@
                                 <th scope="col">Role</th>
                                 <th scope="col">Cluster</th>
                                 <th scope="col">Readiness</th>
-                                <th scope="col">Observed</th>
+                                <th scope="col">Last checked</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -163,13 +163,15 @@
                                     ><span v-else class="muted">Unknown</span>
                                 </td>
                                 <td>
-                                    <StatusTag :badge="readinessBadge(o.readiness)" />
+                                    <StatusTag :badge="observationBadge(o)" />
+                                    <p v-if="isStaleObservation(o)" class="muted hint" data-testid="readiness-stale">{{ STALE_READINESS_HINT }}</p>
                                     <p v-if="o.message" class="muted hint" data-testid="readiness-message">{{ o.message }}</p>
                                     <p v-else-if="readinessBadge(o.readiness).hint && o.readiness !== 'Ready'" class="muted hint">{{ readinessBadge(o.readiness).hint }}</p>
                                 </td>
                                 <td class="nowrap">
                                     <time v-if="o.observedAt" :datetime="o.observedAt" :title="formatDateTime(o.observedAt)">{{ formatAge(o.observedAt, now) }}</time>
                                     <span v-else class="muted">Never</span>
+                                    <span v-if="isStaleObservation(o)" class="stale-note"><AppIcon name="alert-triangle" />Not refreshed</span>
                                 </td>
                             </tr>
                         </tbody>
@@ -242,7 +244,19 @@ import { usePageTitle } from '@/composables/title';
 import { useNow } from '@/composables/useNow';
 import { ACTIVE_POLL_MS, IDLE_POLL_MS, usePoller } from '@/composables/usePoller';
 import { formatAge, formatDateTime, shortId } from '@/lib/format';
-import { isInTransition, modeBadge, operationStateBadge, phaseLabel, publicationLabel, readinessBadge, serviceStateBadge, siteLabel } from '@/lib/labels';
+import {
+    STALE_READINESS_HINT,
+    isInTransition,
+    isStaleObservation,
+    modeBadge,
+    observationBadge,
+    operationStateBadge,
+    phaseLabel,
+    publicationLabel,
+    readinessBadge,
+    serviceStateBadge,
+    siteLabel
+} from '@/lib/labels';
 import { describeError } from '@/lib/messages';
 import { awaitingApproval } from '@/lib/modes';
 import { operationPath } from '@/lib/operations';
@@ -437,6 +451,15 @@ td.roles {
 .hint {
     max-width: 48ch;
     margin-top: 4px;
+    font-size: 12px;
+}
+
+.stale-note {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 4px;
+    color: var(--warning);
     font-size: 12px;
 }
 
