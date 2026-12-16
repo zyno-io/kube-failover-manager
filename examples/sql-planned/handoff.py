@@ -1,7 +1,11 @@
 """Planned CNPG and PXC actions for pre-enrolled, delegated SQL clusters."""
 
 import base64
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from functools import wraps
 import json
 import os
 from pathlib import Path
@@ -12,6 +16,7 @@ import sys
 import time
 from uuid import uuid4
 
+
 NS = "db"
 IDENTIFIER = re.compile(r"[a-z][a-z0-9_]*")
 GTID = re.compile(r"[A-Za-z0-9:,_-]+")
@@ -19,9 +24,108 @@ PG_CHECKPOINT_ANNOTATION = "kfm.zyno.io/postgres-handoff-checkpoint"
 PG_API_LOSS_ARMED_ANNOTATION = "kfm.zyno.io/postgres-api-loss-armed"
 
 
+context = ContextVar("runbook_log_context", default={})
+
+
+def emit(event, step_name, **details):
+    record = {
+        "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        **context.get(),
+        "level": "error" if event == "failed" else "info",
+        "event": event,
+        "step": step_name,
+        **details,
+    }
+    print(json.dumps(record, separators=(",", ":"), default=lambda value: type(value).__name__), file=sys.stderr, flush=True)
+
+
+class CheckFailed(RuntimeError):
+    """A runbook-authored validation failure whose reason can be logged."""
+
+
+def error_kind(error):
+    # Classify common failures without publishing subprocess output,
+    # request payloads, SQL, kubeconfig settings, or exception messages.
+    if isinstance(error, CheckFailed):
+        return "validation_failed"
+    message = str(error).lower()
+    for text, kind in (
+        ("deadline exceeded", "timeout"),
+        ("timed out", "timeout"),
+        ("connection refused", "connection_refused"),
+        ("connection reset", "connection_reset"),
+        ("no such host", "dns_failure"),
+        ("certificate", "tls_error"),
+        ("forbidden", "forbidden"),
+        ("unauthorized", "unauthorized"),
+        ("not found", "not_found"),
+        ("conflict", "conflict"),
+    ):
+        if text in message:
+            return kind
+    return type(error).__name__
+
+
+@contextmanager
+def step(name, **details):
+    started = time.monotonic()
+    emit("started", name, **details)
+    try:
+        yield
+    except BaseException as error:
+        reason = {"reason": str(error)} if isinstance(error, CheckFailed) else {}
+        emit("failed", name, **details, elapsed_ms=elapsed_ms(started), error_kind=error_kind(error), **reason)
+        raise
+    else:
+        emit("completed", name, **details, elapsed_ms=elapsed_ms(started))
+
+
+@contextmanager
+def cli_diagnostics():
+    try:
+        yield
+    except Exception as error:
+        # Argument lists and upstream response bodies can appear in a traceback.
+        reason = {"reason": str(error)} if isinstance(error, CheckFailed) else {}
+        emit("failed", "runbook_exit", error_kind=error_kind(error), **reason)
+        raise SystemExit(1) from None
+
+
+def elapsed_ms(started):
+    return round((time.monotonic() - started) * 1000)
+
+
+def traced(name):
+    def decorate(function):
+        @wraps(function)
+        def wrapper(*args, **kwargs):
+            with step(name):
+                return function(*args, **kwargs)
+        return wrapper
+    return decorate
+
+
+PROBE_EVENT = re.compile(
+    r"KFM_SQL_PROBE attempt=(?P<attempt>[1-9][0-9]?) "
+    r"outcome=(?P<outcome>ok|timeout|failed|mismatch) "
+    r"elapsed_ms=(?P<elapsed_ms>[0-9]{1,7})"
+    r"(?: alias=(?P<alias>[a-z0-9.-]+:[0-9]{1,5}))?"
+)
+
+
+def relay_probe_events(site, args, stderr):
+    if "/probes/probe.py" not in args and "/probes/mysql-witness" not in args:
+        return
+    for line in (stderr or "").splitlines():
+        if match := PROBE_EVENT.fullmatch(line):
+            details = match.groupdict()
+            emit("attempt", "sql_probe", site=site, attempt=int(details["attempt"]),
+                 outcome=details["outcome"], elapsed_ms=int(details["elapsed_ms"]), alias=details["alias"])
+
+
 def require(ok, reason):
     if not ok:
-        raise RuntimeError(reason)
+        raise CheckFailed(reason)
 
 
 class CommandFailed(RuntimeError):
@@ -36,7 +140,17 @@ class Site:
 
     def kubectl(self, *args, timeout=30):
         command = ["kubectl", f"--kubeconfig={self.kubeconfig}", "-n", NS, *args]
-        result = subprocess.run(command, text=True, capture_output=True, timeout=timeout, check=False)
+        started = time.monotonic()
+        try:
+            result = subprocess.run(command, text=True, capture_output=True, timeout=timeout, check=False)
+        except subprocess.TimeoutExpired:
+            emit("failed", "kubernetes_call", site=self.key, verb=args[0],
+                 elapsed_ms=elapsed_ms(started), timeout_seconds=timeout, error_kind="timeout")
+            raise
+        relay_probe_events(self.key, args, result.stderr)
+        if elapsed_ms(started) >= 2000 or result.returncode:
+            emit("finished", "kubernetes_call", site=self.key, verb=args[0],
+                 elapsed_ms=elapsed_ms(started), exit_code=result.returncode)
         if result.returncode:
             raise CommandFailed(f"{self.key} {' '.join(args[:2])}: {result.stderr.strip()}")
         return result.stdout.strip()
@@ -85,6 +199,7 @@ class Site:
 
     def publish_role(self, engine, role):
         values = self.values(engine)
+        emit("requested", "publish_database_role", site=self.key, engine=engine, release=self.config[engine]["helmRelease"])
         writing = {"extraSpec": {"replica": role}} if engine == "postgres" else {"pxc": {"replicationChannels": role}}
         require("values.yaml" in values.get("data", {}), "delegated role values key is missing")
         self.change("configmap", values, "/data/values.yaml", json.dumps(writing))
@@ -96,6 +211,7 @@ class Site:
     def set_gate(self, engine, state):
         policies = self.config[engine]["gatePolicies"]
         require(policies, "no client gates in the topology")
+        emit("requested", "set_client_admission", site=self.key, engine=engine, admission=state, policies=len(policies))
         for policy in policies:
             current = self.get("ciliumnetworkpolicies.cilium.io", policy["name"])
             require(current["metadata"]["annotations"]["k8s-failover.zyno.io/gate-owner"] == engine,
@@ -114,8 +230,9 @@ class Site:
                 "/probes/probe.py", engine, "gates", expected]
         if host:
             args.append(host)
-        result = self.kubectl(*args, timeout=45)
-        require(result == expected, f"{self.key} client admission was not observed as {expected}")
+        with step("probe_client_admission", site=self.key, engine=engine, expected=expected, path="mesh" if host else "local"):
+            result = self.kubectl(*args, timeout=45)
+            require(result == expected, f"{self.key} client admission was not observed as {expected}")
 
     def app_writes(self, engine, operation, instance):
         probe = self.config[engine]["writerProbe"]
@@ -130,26 +247,36 @@ class Site:
             require(result == operation, f"{self.key} DNS/TLS and write probe did not confirm the operation")
             return True
 
-        if engine == "postgres":
-            # The writer can become writable before PgBouncer reconnects to
-            # it. Retry the same disposable marker while admission is closed.
-            wait_for(write_probe, f"{self.key} PostgreSQL pooled and direct writes did not become ready", timeout=170)
-        else:
-            write_probe()
+        with step("verify_alias_tls_and_write", site=self.key, engine=engine, instance=instance):
+            if engine == "postgres":
+                # Retry the same disposable marker while admission is closed.
+                wait_for(write_probe, "postgres_pooled_and_direct_writes", timeout=170)
+            else:
+                write_probe()
 
 
 def wait_for(check, reason, timeout=260):
-    deadline = time.monotonic() + timeout
+    started = time.monotonic()
+    deadline = started + timeout
+    next_progress = started
+    attempts = 0
     last_error = None
-    while time.monotonic() < deadline:
-        try:
-            result = check()
-            if result:
-                return result
-        except (CommandFailed, subprocess.TimeoutExpired) as err:
-            last_error = err
-        time.sleep(3)
-    raise RuntimeError(f"{reason}. Last API/SQL error: {last_error}")
+    with step("wait", condition=reason, timeout_seconds=timeout):
+        while time.monotonic() < deadline:
+            attempts += 1
+            try:
+                result = check()
+                if result:
+                    emit("condition_met", "wait", condition=reason, attempts=attempts, elapsed_ms=elapsed_ms(started))
+                    return result
+            except (CommandFailed, subprocess.TimeoutExpired) as err:
+                last_error = err
+            if time.monotonic() >= next_progress:
+                emit("pending", "wait", condition=reason, attempts=attempts, elapsed_ms=elapsed_ms(started),
+                     last_error=error_kind(last_error) if last_error else None)
+                next_progress = time.monotonic() + 10
+            time.sleep(3)
+        raise RuntimeError(f"{reason}. Last API/SQL error: {last_error}")
 
 
 def verify_admission(site, peer, engine, expected):
@@ -194,6 +321,7 @@ def lsn_number(value):
 def disconnect_proxy(site, selector, deployment=None):
     old = site.get("pods", None, "-l", selector)["items"]
     require(old, f"no proxy instances to drain for {selector}")
+    emit("requested", "replace_client_proxies", site=site.key, proxy_count=len(old))
     if deployment:
         site.kubectl("rollout", "restart", f"deployment/{deployment}")
     else:
@@ -206,8 +334,10 @@ def disconnect_proxy(site, selector, deployment=None):
         return bool(current) and not any(pod["metadata"]["uid"] in old_uids for pod in current)
 
     wait_for(replaced, f"old connections remain on {selector}")
+    emit("completed", "replace_client_proxies", site=site.key, proxy_count=len(old))
 
 
+@traced("postgres_drain_sessions")
 def pg_drain(site, peer, cluster):
     pooler = site.config["postgres"]["pooler"]
     pooler_spec = site.get("poolers.postgresql.cnpg.io", pooler)["spec"]["pgbouncer"]
@@ -222,6 +352,7 @@ def pg_drain(site, peer, cluster):
     instances = [pod["metadata"]["name"] for pod in pods["items"] if not pod["metadata"].get("deletionTimestamp")]
     require(instances, f"no PostgreSQL members found at {site.key}")
     for instance in instances:
+        emit("requested", "drain_member_sessions", site=site.key, member=instance)
         # A new pooler may keep its certificate-authenticated password lookup
         # connection open while its ordinary client ingress is fenced.
         app_sessions = """
@@ -237,6 +368,7 @@ def pg_drain(site, peer, cluster):
                  f"client sessions or prepared transactions remain on {instance}", timeout=20)
 
 
+@traced("postgres_preflight")
 def pg_preflight(source, standby):
     b, bid, standby_state = pg_role(standby)
     a, aid, source_state = pg_role(source)
@@ -252,12 +384,14 @@ def pg_preflight(source, standby):
     return a, b, aid, bid
 
 
+@traced("postgres_drain_and_wal_barrier")
 def pg_prepare(source, standby):
     a, b, aid, bid = pg_preflight(source, standby)
     pg_drain(source, standby, a["metadata"]["name"])
     a, _, source_state = pg_role(source)
     require(not source_state["recovery"], "source writer changed during drain")
     committed = lsn_number(source_state["position"])
+    emit("recorded", "wal_barrier", site=source.key, timeline=source_state["timeline"], position=source_state["position"])
     # The return leg may be reading WAL from the archive without streaming.
     pg_query(source, a["status"]["currentPrimary"], "SELECT pg_switch_wal()")
     wait_for(lambda: lsn_number(pg_role(standby)[2]["position"]) >= committed,
@@ -274,6 +408,7 @@ def pg_prepare(source, standby):
     }
 
 
+@traced("postgres_demote_source")
 def pg_demote(source, checkpoint):
     aid, bid = checkpoint["source"], checkpoint["target"]
     live = source.owner("postgres")
@@ -311,6 +446,7 @@ def pg_validate_token(checkpoint, token):
             "demotion token predates the drained writer")
 
 
+@traced("postgres_promote_target")
 def pg_promote(standby, checkpoint, token):
     aid, bid = checkpoint["source"], checkpoint["target"]
     live = standby.owner("postgres")
@@ -332,6 +468,7 @@ def pg_promote(standby, checkpoint, token):
     wait_for(primary_ready, "target did not promote using the fresh demotion token")
 
 
+@traced("postgres_handoff")
 def pg_handoff(source, standby):
     checkpoint = pg_prepare(source, standby)
     token = pg_demote(source, checkpoint)
@@ -370,6 +507,7 @@ def pg_rehearsal_armed(source, standby, record):
             and pg_source_api_lost(source))
 
 
+@traced("postgres_source_api_loss_rehearsal")
 def pg_rehearse_api_loss(source, standby, operation):
     require((source.key, standby.key) == ("pri", "fo") and operation,
             "the source API loss rehearsal requires a planned failover operation")
@@ -484,6 +622,7 @@ def pxc_channels_match(site, intended):
     return pxc_channel_shape(live) == pxc_channel_shape(intended)
 
 
+@traced("pxc_drain_sessions")
 def pxc_drain(site, instances):
     # Preserve the separately identified operator, replication and SST users.
     excluded = site.config["pxc"]["preserveUsers"]
@@ -493,6 +632,7 @@ def pxc_drain(site, instances):
     selection = f"ID <> CONNECTION_ID() AND USER NOT IN ({protected})"
     for member in instances:
         ids = pxc_query(site, member, f"SELECT ID FROM information_schema.PROCESSLIST WHERE {selection}").splitlines()
+        emit("requested", "drain_member_sessions", site=site.key, member=member, sessions=len(ids))
         for session in ids:
             require(session.isdecimal(), "invalid MySQL session ID")
             try:
@@ -511,6 +651,7 @@ def pxc_drain(site, instances):
         require(not prepared, f"prepared XA transactions on {member}")
 
 
+@traced("pxc_preflight")
 def pxc_preflight(source, standby):
     persist_fence = source.config["pxc"].get("persistReplicaFence", False)
     require(isinstance(persist_fence, bool)
@@ -532,6 +673,7 @@ def pxc_preflight(source, standby):
     return a, b, source_members, standby_members
 
 
+@traced("pxc_handoff")
 def pxc_handoff(source, standby):
     a, b, source_members, standby_members = pxc_preflight(source, standby)
     persist_fence = source.config["pxc"].get("persistReplicaFence", False)
@@ -556,7 +698,8 @@ def pxc_handoff(source, standby):
             pxc_fence_marker(source, member, replica=True)
     pxc_drain(source, source_members)
     final = [pxc_state(source, member, require_super_readonly=True)[1] for member in source_members]
-    print("Former writer is a replica and the final GTID barrier is recorded")
+    emit("recorded", "gtid_barrier", site=source.key, source_members=len(source_members),
+         target_members=len(standby_members))
 
     def all_caught_up():
         current = [pxc_state(source, member, require_super_readonly=True)[1] for member in source_members]
@@ -576,7 +719,8 @@ def pxc_handoff(source, standby):
         return True
 
     wait_for(all_caught_up, "standby missed the final source GTID set")
-    require(pxc_channels_match(source, reverse) and all_caught_up(), "final PXC handoff state changed")
+    with step("recheck_fenced_gtid_barrier", site=standby.key):
+        require(pxc_channels_match(source, reverse) and all_caught_up(), "final PXC handoff state changed")
     standby.publish_role("pxc", incoming)
     wait_for(lambda: pxc_channels_match(standby, incoming)
              and all(not pxc_state(standby, pod)[0] for pod in standby_members),
@@ -585,10 +729,12 @@ def pxc_handoff(source, standby):
         # The operator cleared the runtime fence. Remove the startup marker
         # on each promoted member before the client gates can reopen.
         for member in standby_members:
-            pxc_fence_marker(standby, member, replica=False)
+            with step("clear_persistent_replica_fence", site=standby.key, member=member):
+                pxc_fence_marker(standby, member, replica=False)
     print("PXC switched after all source GTIDs were observed on all eligible target members")
 
 
+@traced("verify_reverse_replication")
 def verify_reverse_replay(engine, source, target, marker):
     database = target.config[engine]["witnessDatabase"]
     require(IDENTIFIER.fullmatch(database) and database == source.config[engine]["witnessDatabase"],
@@ -667,7 +813,9 @@ def main():
             "pri": Site("pri", inventory["pri"], "/access/kubeconfig"),
             "fo": Site("fo", inventory["fo"], str(local_config)),
         }
-        run_handoff(engine, phase, sites[source_key], sites[target_key])
+        context.set({"runbook": engine, "phase": phase, "source": source_key, "target": target_key})
+        with step("runbook"):
+            run_handoff(engine, phase, sites[source_key], sites[target_key])
 
 
 def run_handoff(engine, phase, source, target):
@@ -675,8 +823,9 @@ def run_handoff(engine, phase, source, target):
         pg_rehearse_api_loss(source, target, os.environ.get("KFM_OPERATION_TOKEN"))
         return
     for site in (source, target):
-        site.check_identity()
-        site.values(engine)
+        with step("check_site_identity_and_role_ownership", site=site.key):
+            site.check_identity()
+            site.values(engine)
 
     if phase in ("preflight", "handoff"):
         for site in (source, target):
@@ -701,12 +850,14 @@ def run_handoff(engine, phase, source, target):
         verify_admission(source, target, engine, "closed")
         verify_reverse_replay(engine, source, target, marker)
         # Admission may reopen only after both clients verified TLS and writes.
-        target.set_gate(engine, "open")
-        wait_for(lambda: verify_admission(target, source, engine, "open"), "target application gate did not reopen")
+        with step("open_target_admission", site=target.key):
+            target.set_gate(engine, "open")
+            wait_for(lambda: verify_admission(target, source, engine, "open"), "target application gate did not reopen")
         print("Both sites verified the DNS and write path. Target client admission is open.")
     else:
         raise RuntimeError("unknown SQL phase")
 
 
 if __name__ == "__main__":
-    main()
+    with cli_diagnostics():
+        main()

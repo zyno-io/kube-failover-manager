@@ -77,12 +77,17 @@ def check_writer(engine, config, marker, instance=None):
                     "--ssl-mode=VERIFY_IDENTITY", f"--ssl-ca={ca_file}", "-h", host, "-P", str(port),
                     "-u", username, database, "-e", statement]
         for attempt in range(4):
+            started = time.monotonic()
             try:
                 result = subprocess.run(args, text=True, capture_output=True, env=env, check=False, timeout=7)
-                if not result.returncode and result.stdout.strip() == marker:
-                    break
+                outcome = "failed" if result.returncode else ("ok" if result.stdout.strip() == marker else "mismatch")
             except subprocess.TimeoutExpired:
-                pass
+                outcome = "timeout"
+            print(f"KFM_SQL_PROBE attempt={attempt + 1} outcome={outcome} "
+                  f"elapsed_ms={round((time.monotonic() - started) * 1000)} alias={host}:{port}",
+                  file=sys.stderr, flush=True)
+            if outcome == "ok":
+                break
             if attempt < 3:
                 time.sleep(1)
         else:

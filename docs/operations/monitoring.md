@@ -46,6 +46,20 @@ and action time window in Grafana Explore. Grafana enforces its own access
 and retention. Only logs ingested by Loki can appear after Kubernetes
 cleans up the Job pods.
 
+SQL handoff and verification Jobs emit JSON events on stderr with the
+runbook, phase, step, and elapsed milliseconds. Polling steps report an
+attempt count and a categorized last error while the condition is pending.
+Per-site probe results distinguish a connection timeout from a completed
+probe with an unexpected result. Use these events to identify the time
+spent inside the Job. Compare their timestamps with the action timestamps
+in KFM to see time spent starting the Job or reconciling its result.
+
+In Grafana Explore, start from the Job link and append `| json` to extract
+the fields. For example, append `| json | event="pending"` to display
+steps waiting on a condition. Structured diagnostics omit query text,
+credentials, and upstream response bodies. Probe stdout remains available
+to callers as a machine-readable result.
+
 ## Key Metrics to Watch
 
 ### Failover State
