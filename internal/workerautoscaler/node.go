@@ -161,7 +161,7 @@ func (c *Controller) verifyCSI(ctx context.Context, p Pool, worker *corev1.Node,
 			return nil
 		}
 	}
-	return fmt.Errorf("CSI registration, provider ID, topology or volume limit differs from the pool template")
+	return fmt.Errorf("node CSI registration, provider ID, topology or volume limit differs from the pool template")
 }
 
 func (c *Controller) verifyInfrastructure(ctx context.Context, p Pool, node *corev1.Node) error {

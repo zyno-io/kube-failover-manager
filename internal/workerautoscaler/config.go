@@ -84,7 +84,7 @@ func (p Pool) validate(clusterMax int) error {
 	if len(validation.IsDNS1123Label(p.ID)) != 0 || len(p.ID) > 40 ||
 		p.Provider == "" || p.Region == "" || p.Plan == "" || p.VPCID == "" ||
 		p.FirewallGroupID == "" || p.ISOID == "" {
-		return fmt.Errorf("ID (at most 40 characters), provider, region, plan, VPC, firewall and ISO are required")
+		return fmt.Errorf("configure a pool ID of at most 40 characters, provider, region, plan, VPC, firewall and ISO")
 	}
 	if !p.PrivateCIDR.IsValid() || !p.PrivateCIDR.Addr().IsPrivate() || !p.PrivateCIDR.Addr().Is4() ||
 		p.PrivateCIDR != p.PrivateCIDR.Masked() || p.PrivateCIDR.Bits() < 8 {
@@ -131,7 +131,7 @@ func (p Pool) validateTemplate() error {
 	if p.CSI != nil && (p.CSI.Driver == "" || p.CSI.TopologyKey == "" ||
 		p.CSI.TopologyValue == "" || p.CSI.VolumeLimit < 1 ||
 		p.Labels[p.CSI.TopologyKey] != p.CSI.TopologyValue) {
-		return fmt.Errorf("CSI requires a driver, template topology label and volume limit")
+		return fmt.Errorf("configure a CSI driver, template topology label and volume limit")
 	}
 	return nil
 }

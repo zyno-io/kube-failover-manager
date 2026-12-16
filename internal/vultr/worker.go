@@ -116,7 +116,7 @@ func list[T any](ctx context.Context, c *WorkerClient, path string, filters url.
 			return items, nil
 		}
 		if seen[next] {
-			return nil, fmt.Errorf("Vultr inventory returned a repeated cursor for %s", path)
+			return nil, fmt.Errorf("repeated Vultr inventory cursor for %s", path)
 		}
 		seen[next] = true
 		filters.Set("cursor", next)
@@ -146,7 +146,7 @@ func (c *WorkerClient) Create(ctx context.Context, p worker.Pool, m worker.Machi
 		return "", err
 	}
 	if !instanceIDPattern.MatchString(result.Instance.ID) {
-		return "", fmt.Errorf("Vultr create returned no valid instance ID")
+		return "", fmt.Errorf("no valid instance ID in Vultr create response")
 	}
 	return result.Instance.ID, nil
 }
@@ -169,7 +169,7 @@ func (c *WorkerClient) Lookup(ctx context.Context, p worker.Pool, m worker.Machi
 		}
 		found = result.Instance
 		if found.ID != m.InstanceID {
-			return nil, fmt.Errorf("Vultr instance ID differs from requested ID")
+			return nil, fmt.Errorf("unexpected instance ID in Vultr response")
 		}
 	} else {
 		instances, err := list[instance](ctx, c, "/instances", url.Values{"label": {m.Name}}, "instances")
@@ -193,7 +193,7 @@ func (c *WorkerClient) Lookup(ctx context.Context, p worker.Pool, m worker.Machi
 		found.Plan != p.Plan || found.Region != p.Region || found.FirewallGroupID != p.FirewallGroupID ||
 		!slices.Contains(found.Tags, c.clusterTag) || !slices.Contains(found.Tags, "kfm-worker") ||
 		!slices.Contains(found.Tags, "kfm-request-"+m.ID) {
-		return nil, fmt.Errorf("Vultr instance does not match its worker request and pool profile")
+		return nil, fmt.Errorf("instance returned by Vultr does not match its worker request and pool profile")
 	}
 	result := &worker.Instance{
 		ID: found.ID, Active: found.Status == "active" && found.PowerStatus == "running" && found.ServerStatus == "ok",
@@ -251,7 +251,7 @@ func (c *WorkerClient) BootMediaAttached(ctx context.Context, p worker.Pool, m w
 			return false, nil
 		}
 	}
-	return false, fmt.Errorf("Vultr ISO is transitioning or its status is unknown")
+	return false, fmt.Errorf("boot ISO is transitioning or its status is unknown")
 }
 
 func (c *WorkerClient) DetachBootMedia(ctx context.Context, m worker.Machine) error {
