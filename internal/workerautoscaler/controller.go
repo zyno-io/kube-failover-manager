@@ -327,7 +327,7 @@ func (c *Controller) deletionFloor(ctx context.Context, p Pool, target Machine, 
 		}
 	}
 	if remaining < p.Min {
-		return fmt.Errorf("Ready worker floor would be violated")
+		return fmt.Errorf("ready worker floor would be violated")
 	}
 	return nil
 }

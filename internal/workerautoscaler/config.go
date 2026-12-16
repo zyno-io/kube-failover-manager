@@ -98,6 +98,10 @@ func (p Pool) validate(clusterMax int) error {
 	if err != nil || len(sum) != sha256.Size || strings.ToLower(p.WorkerConfigSHA256) != p.WorkerConfigSHA256 {
 		return fmt.Errorf("configure a lowercase SHA-256 digest for the rendered worker config")
 	}
+	return p.validateTemplate()
+}
+
+func (p Pool) validateTemplate() error {
 	for _, name := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory, corev1.ResourceEphemeralStorage, corev1.ResourcePods} {
 		if p.Allocatable.Name(name, resource.DecimalSI).Sign() <= 0 ||
 			p.Capacity.Name(name, resource.DecimalSI).Cmp(*p.Allocatable.Name(name, resource.DecimalSI)) < 0 {

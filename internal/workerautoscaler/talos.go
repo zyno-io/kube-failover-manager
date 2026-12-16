@@ -53,7 +53,7 @@ func (t TalosEnrollment) Apply(ctx context.Context, p Pool, m Machine, instance 
 	if err != nil || len(fingerprint) != sha256.Size || proof.RequestID != m.ID || proof.PoolRevision != m.Revision ||
 		proof.InstanceID != instance.ID || proof.PrivateAddress != instance.Address.String() ||
 		!proof.Expires.After(time.Now()) || proof.Expires.After(time.Now().Add(15*time.Minute)) {
-		return fmt.Errorf("Talos endpoint attestation does not match the pending worker")
+		return fmt.Errorf("the Talos endpoint attestation does not match the pending worker")
 	}
 
 	file := filepath.Join(t.ConfigDir, p.ID+".yaml")
@@ -85,7 +85,7 @@ func (t TalosEnrollment) Apply(ctx context.Context, p Pool, m Machine, instance 
 		"--cert-fingerprint", proof.Fingerprint, "--file", file, "--config-patch", "@"+temp.Name())
 	if err := cmd.Run(); err != nil {
 		// Talos CLI output may contain parts of the worker configuration.
-		return fmt.Errorf("Talos maintenance apply failed for the attested worker: %w", err)
+		return fmt.Errorf("apply Talos configuration to the attested worker: %w", err)
 	}
 	return nil
 }

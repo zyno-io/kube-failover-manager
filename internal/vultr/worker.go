@@ -21,7 +21,7 @@ const apiURL = "https://api.vultr.com/v2"
 
 var (
 	instanceIDPattern = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
-	errNotFound       = errors.New("Vultr resource not found")
+	errNotFound       = errors.New("resource not found in Vultr")
 )
 
 type WorkerClient struct {
@@ -57,14 +57,14 @@ func (c *WorkerClient) request(ctx context.Context, method, path string, input, 
 	req.Header.Set("Content-Type", "application/json")
 	response, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("Vultr %s: %w", method, err)
+		return fmt.Errorf("call Vultr (%s): %w", method, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusNotFound {
 		return errNotFound
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return fmt.Errorf("Vultr %s returned HTTP %d", method, response.StatusCode)
+		return fmt.Errorf("call Vultr (%s): HTTP %d", method, response.StatusCode)
 	}
 	if result != nil {
 		return json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(result)
