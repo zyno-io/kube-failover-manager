@@ -18,6 +18,8 @@ import (
 
 var log = logf.Log.WithName("remote-cluster")
 
+const defaultPeerRequestTimeout = 10 * time.Second
+
 // ClientProvider manages a cached client for the remote cluster.
 type ClientProvider struct {
 	LocalClient     client.Client
@@ -111,6 +113,6 @@ func tuneRESTConfig(cfg *rest.Config) {
 		KeepAlive: 10 * time.Second,
 	}).DialContext
 	if cfg.Timeout == 0 {
-		cfg.Timeout = 30 * time.Second
+		cfg.Timeout = defaultPeerRequestTimeout
 	}
 }

@@ -3,12 +3,28 @@ package remotecluster
 import (
 	"context"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
+
+func TestTuneRESTConfigPeerTimeout(t *testing.T) {
+	config := &rest.Config{}
+	tuneRESTConfig(config)
+	if config.Timeout != 10*time.Second {
+		t.Fatalf("default peer request timeout = %s, want 10s", config.Timeout)
+	}
+
+	config.Timeout = 2 * time.Second
+	tuneRESTConfig(config)
+	if config.Timeout != 2*time.Second {
+		t.Fatalf("explicit peer request timeout = %s, want 2s", config.Timeout)
+	}
+}
 
 func TestGetClient_CachesClient(t *testing.T) {
 	ctx := context.Background()

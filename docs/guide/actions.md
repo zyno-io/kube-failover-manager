@@ -275,7 +275,10 @@ Or wait for a specific named action on the remote cluster:
 | `connectTimeoutSeconds` | `10` | Timeout for connecting to the remote cluster (minimum 1). |
 | `actionTimeoutSeconds` | `300` | Timeout for waiting for the condition to be met (minimum 1). |
 
-Exactly one of `phase` or `actionName` must be set.
+Exactly one of `phase` or `actionName` must be set. KFM allows five seconds
+for a new TCP connection to the peer Kubernetes API and ten seconds for an
+individual API request by default. The request timeout applies to Job status
+reads. Job execution and Kubernetes watches have separate lifetimes.
 
 **Behavior:**
 - Asynchronous — polls the remote cluster's `FailoverService` status until the condition is met
