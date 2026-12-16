@@ -4,17 +4,36 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
+	"time"
 
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-
-	failover "github.com/zyno-io/k8s-failover-manager/api/v1alpha1"
 )
 
-const readinessNotReady = "NotReady"
+const (
+	readinessReady      = "Ready"
+	readinessNotReady   = "NotReady"
+	readinessInterval   = 15 * time.Second
+	readinessTimeout    = 3 * time.Second
+	readinessMaxAge     = 3 * readinessInterval
+	readinessCheckError = "Endpoint check unavailable."
+)
+
+type endpointCheckKey struct {
+	profile client.ObjectKey
+	site    string
+}
+
+type endpointSample struct {
+	checkedAt time.Time
+	hasSlices bool
+	hasReady  bool
+	failed    bool
+}
 
 type EndpointCheck struct {
 	Namespace string `json:"namespace"`
@@ -48,43 +67,106 @@ func ParseReadiness(raw string, profiles map[client.ObjectKey]string, siteIDs ma
 	return checks, nil
 }
 
-func (s *Server) observeSite(ctx context.Context, fs *failover.FailoverService, site, active, requested string) siteObservation {
+// RunReadinessChecks refreshes the console's endpoint observations independently of HTTP requests.
+func (s *Server) RunReadinessChecks(ctx context.Context) {
+	if len(s.readiness) == 0 {
+		return
+	}
+	for ctx.Err() == nil {
+		s.refreshReadiness(ctx)
+		timer := time.NewTimer(readinessInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (s *Server) refreshReadiness(ctx context.Context) {
+	for profile, bySite := range s.readiness {
+		for site, check := range bySite {
+			if ctx.Err() != nil {
+				return
+			}
+			key := endpointCheckKey{profile: profile, site: site}
+			checkCtx, cancel := context.WithTimeout(ctx, readinessTimeout)
+			sample, err := s.checkEndpoints(checkCtx, site, check)
+			cancel()
+			if err != nil {
+				slog.Debug("check site endpoints", "profile", profile, "site", site, "error", err)
+			}
+			s.readinessMu.Lock()
+			if err != nil {
+				sample = s.readinessCache[key]
+				sample.failed = true
+			}
+			s.readinessCache[key] = sample
+			s.readinessMu.Unlock()
+		}
+	}
+}
+
+func (s *Server) observeSite(profile client.ObjectKey, site, active, requested string, now time.Time) siteObservation {
 	observation := siteObservation{Site: site, ClusterID: s.siteIDs[site], Readiness: "Unknown", Message: "No endpoint check configured."}
-	check, ok := s.readiness[client.ObjectKeyFromObject(fs)][site]
+	check, ok := s.readiness[profile][site]
 	if !ok {
 		return observation
 	}
+	s.readinessMu.RLock()
+	sample := s.readinessCache[endpointCheckKey{profile: profile, site: site}]
+	s.readinessMu.RUnlock()
+	if sample.checkedAt.IsZero() {
+		observation.Message = "Waiting for the first endpoint check."
+		if sample.failed {
+			observation.Message = readinessCheckError
+		}
+		return observation
+	}
+	observedAt := metav1.NewTime(sample.checkedAt)
+	observation.ObservedAt = &observedAt
+	switch {
+	case sample.hasReady:
+		observation.Readiness, observation.Message = readinessReady, "Kubernetes reports ready endpoints."
+	case !sample.hasSlices:
+		observation.Readiness, observation.Message = readinessNotReady, "No endpoint slices are published for this site."
+	case check.Cold && active != "" && site != active && site != requested:
+		observation.Readiness, observation.Message = "Standby", "No ready endpoints. This site is configured to activate on demand."
+	default:
+		observation.Readiness, observation.Message = readinessNotReady, "No ready endpoints observed."
+	}
+	observation.Stale = sample.failed || now.Sub(sample.checkedAt) >= readinessMaxAge
+	if observation.Stale {
+		observation.Message = "The last successful endpoint check is stale."
+		if sample.failed {
+			observation.Message = "Endpoint check unavailable. Showing the last successful result."
+		}
+	}
+	return observation
+}
+
+func (s *Server) checkEndpoints(ctx context.Context, site string, check EndpointCheck) (endpointSample, error) {
 	labels := client.MatchingLabels{discoveryv1.LabelServiceName: check.Service}
 	if check.Imported {
 		labels = client.MatchingLabels{
 			"multicluster.kubernetes.io/service-name":   check.Service,
-			"multicluster.kubernetes.io/source-cluster": observation.ClusterID,
+			"multicluster.kubernetes.io/source-cluster": s.siteIDs[site],
 		}
 	}
 	endpoints := &discoveryv1.EndpointSliceList{}
 	if err := s.kube.List(ctx, endpoints, client.InNamespace(check.Namespace), labels); err != nil {
-		observation.Message = "Endpoint check unavailable."
-		return observation
+		return endpointSample{}, err
 	}
-	now := metav1.Now()
-	observation.ObservedAt = &now
-	if len(endpoints.Items) == 0 {
-		observation.Readiness, observation.Message = readinessNotReady, "No endpoint slices are published for this site."
-		return observation
-	}
+	sample := endpointSample{checkedAt: time.Now().UTC(), hasSlices: len(endpoints.Items) > 0}
 	for _, slice := range endpoints.Items {
 		for _, endpoint := range slice.Endpoints {
 			conds := endpoint.Conditions
 			if len(endpoint.Addresses) > 0 && conds.Ready != nil && *conds.Ready && (conds.Terminating == nil || !*conds.Terminating) {
-				observation.Readiness, observation.Message = "Ready", "Kubernetes reports ready endpoints."
-				return observation
+				sample.hasReady = true
+				return sample, nil
 			}
 		}
 	}
-	if check.Cold && active != "" && site != active && site != requested {
-		observation.Readiness, observation.Message = "Standby", "No ready endpoints. This site is configured to activate on demand."
-	} else {
-		observation.Readiness, observation.Message = readinessNotReady, "No ready endpoints observed."
-	}
-	return observation
+	return sample, nil
 }

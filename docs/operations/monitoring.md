@@ -9,8 +9,13 @@ Kubernetes Service `namespace` and `service` to observe. Set
 ID. The console service account needs `list` on EndpointSlices in the
 configured namespaces.
 
-The reading reports ready endpoints from the coordinator's Kubernetes
-API. Set `cold: true` for intentionally scaled-down sites. They show
+The console checks endpoints in the background and waits 15 seconds between
+rounds. Each check has its own three-second deadline. The console labels the
+last successful observation stale after a failed refresh or 45 seconds without
+a new result. The displayed time is the last successful check. Until a check
+succeeds, readiness is Unknown.
+
+Set `cold: true` for intentionally scaled-down sites. They show
 Standby when their slices are present, they have no ready endpoints,
 and the site is neither active nor the current requested target. The
 profile's transition actions remain responsible for service-specific

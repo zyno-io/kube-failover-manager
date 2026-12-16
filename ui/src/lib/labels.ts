@@ -109,6 +109,34 @@ export function readinessBadge(r: Readiness): Badge {
     }
 }
 
+/** The parts of a site observation that decide how its readiness reads. `observedAt` is the last successful check. */
+export interface ObservedReadiness {
+    readiness: Readiness;
+    stale?: boolean;
+    message?: string;
+}
+
+export const STALE_READINESS_HINT = 'The latest check did not succeed. This is the last result that was read, and it may no longer hold.';
+
+/**
+ * Readiness of one site. A stale observation keeps its last result in the label but is never shown in that result's
+ * own tone: a last-known "Ready" is a warning, not a green badge.
+ */
+export function observationBadge(o: ObservedReadiness): Badge {
+    const b = readinessBadge(o.readiness);
+    if (!o.stale) return b;
+    return { label: `Stale: ${b.label.toLowerCase()}`, tone: 'warning', icon: 'clock', hint: STALE_READINESS_HINT };
+}
+
+export const isStaleObservation = (o: ObservedReadiness): boolean => o.stale === true;
+
+/** Supplementary text for an observation: the coordinator's message, else what the readiness value means. */
+export function observationHint(o: ObservedReadiness): string | undefined {
+    const detail = o.message ?? readinessBadge(o.readiness).hint;
+    if (!o.stale) return detail;
+    return detail ? `${STALE_READINESS_HINT} ${detail}` : STALE_READINESS_HINT;
+}
+
 export function modeBadge(mode: OperationMode): Badge {
     switch (mode) {
         case 'Planned':

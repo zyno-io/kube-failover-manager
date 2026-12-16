@@ -87,8 +87,18 @@
                                     </template>
                                     <span v-else class="muted">None</span>
                                 </td>
-                                <td class="sites">
-                                    <StatusTag v-for="o in s.sites" :key="o.site" :badge="siteReadiness(o)" :title="readinessDetail(o)" />
+                                <td>
+                                    <ul class="site-rows">
+                                        <li v-for="o in s.sites" :key="o.site" :class="{ stale: isStaleObservation(o) }">
+                                            <StatusTag :badge="siteReadiness(o)" :title="readinessDetail(o)" />
+                                            <span class="site-checked">
+                                                <template v-if="o.observedAt">
+                                                    checked <time :datetime="o.observedAt" :title="formatDateTime(o.observedAt)">{{ formatAge(o.observedAt, now) }}</time>
+                                                </template>
+                                                <template v-else>never checked</template>
+                                            </span>
+                                        </li>
+                                    </ul>
                                 </td>
                                 <td class="nowrap">{{ publicationLabel(s.publication) }}</td>
                                 <td class="nowrap">
@@ -126,7 +136,19 @@
                             </div>
                             <div class="wide">
                                 <dt>Site readiness</dt>
-                                <dd class="sites"><StatusTag v-for="o in s.sites" :key="o.site" :badge="siteReadiness(o)" :title="readinessDetail(o)" /></dd>
+                                <dd>
+                                    <ul class="site-rows">
+                                        <li v-for="o in s.sites" :key="o.site" :class="{ stale: isStaleObservation(o) }">
+                                            <StatusTag :badge="siteReadiness(o)" :title="readinessDetail(o)" />
+                                            <span class="site-checked">
+                                                <template v-if="o.observedAt">
+                                                    checked <time :datetime="o.observedAt" :title="formatDateTime(o.observedAt)">{{ formatAge(o.observedAt, now) }}</time>
+                                                </template>
+                                                <template v-else>never checked</template>
+                                            </span>
+                                        </li>
+                                    </ul>
+                                </dd>
                             </div>
                             <div class="wide">
                                 <dt>Observed</dt>
@@ -152,7 +174,7 @@ import { useNow } from '@/composables/useNow';
 import { ACTIVE_POLL_MS, IDLE_POLL_MS, usePoller } from '@/composables/usePoller';
 import { usePageTitle } from '@/composables/title';
 import { formatAge, formatDateTime } from '@/lib/format';
-import { type Badge, publicationLabel, readinessBadge, serviceStateBadge, siteLabel } from '@/lib/labels';
+import { type Badge, isStaleObservation, observationBadge, observationHint, publicationLabel, serviceStateBadge, siteLabel } from '@/lib/labels';
 import { describeError } from '@/lib/messages';
 
 import AppIcon from '@/components/AppIcon.vue';
@@ -195,11 +217,19 @@ const counts = computed(() => {
 // A requested site belongs to a queued, running or halted operation only.
 const requestedOf = (s: Service) => (s.state === 'Queued' || s.state === 'Running' || s.state === 'Halted' ? (s.requestedSite ?? null) : null);
 const siteReadiness = (o: SiteObservation): Badge => {
-    const b = readinessBadge(o.readiness);
+    const b = observationBadge(o);
+    // "Primary ready", or "Primary stale: ready" when the last result could not be refreshed.
     return { ...b, label: `${siteLabel(o.site)} ${b.label.toLowerCase()}` };
 };
-/** Tooltip text: the coordinator's observation message, else what the readiness value means. Endpoint evidence only. */
-const readinessDetail = (o: SiteObservation): string | undefined => o.message ?? readinessBadge(o.readiness).hint;
+/**
+ * Tooltip text: whether the result is stale, the coordinator's observation message (else what the readiness value
+ * means), and when the site was last checked successfully. Endpoint evidence only.
+ */
+const readinessDetail = (o: SiteObservation): string => {
+    const checked = o.observedAt ? `Last successful check: ${formatDateTime(o.observedAt)}.` : 'No successful check yet.';
+    const hint = observationHint(o);
+    return hint ? `${hint} ${checked}` : checked;
+};
 </script>
 
 <style lang="scss" scoped>
@@ -264,18 +294,31 @@ const readinessDetail = (o: SiteObservation): string | undefined => o.message ??
     font-size: 11.5px;
 }
 
-.sites {
+// One compact row per site: readiness, then when it was last checked.
+.site-rows {
     display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
+    flex-direction: column;
+    gap: 5px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    li {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        white-space: nowrap;
+    }
 }
 
-td.sites {
-    display: table-cell;
-}
+.site-checked {
+    color: var(--text-3);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
 
-td.sites > .tag {
-    margin: 0 4px 4px 0;
+    .stale & {
+        color: var(--warning);
+    }
 }
 
 .cards {
