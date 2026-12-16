@@ -19,6 +19,7 @@ from uuid import uuid4
 
 NS = "db"
 IDENTIFIER = re.compile(r"[a-z][a-z0-9_]*")
+PG_AUTH_ROLE = re.compile(r"[a-z_][a-z0-9_.-]{0,62}")
 GTID = re.compile(r"[A-Za-z0-9:,_-]+")
 PG_CHECKPOINT_ANNOTATION = "kfm.zyno.io/postgres-handoff-checkpoint"
 PG_API_LOSS_ARMED_ANNOTATION = "kfm.zyno.io/postgres-api-loss-armed"
@@ -337,27 +338,46 @@ def disconnect_proxy(site, selector, deployment=None):
     emit("completed", "replace_client_proxies", site=site.key, proxy_count=len(old))
 
 
+def pg_pooler_auth_role(site, cluster):
+    pooler = site.config["postgres"]["pooler"]
+    pooler_spec = site.get("poolers.postgresql.cnpg.io", pooler)["spec"]["pgbouncer"]
+    params = pooler_spec.get("parameters", {})
+    require(not pooler_spec.get("authQuerySecret") and params.get("auth_dbname", "postgres") == "postgres",
+            "PostgreSQL drain requires certificate-authenticated PgBouncer lookup in the postgres database")
+    role = site.config["postgres"].get("poolerAuthRole")
+    if role is None:
+        require(not pooler_spec.get("authQuery") and not pooler_spec.get("serverTLSSecret")
+                and not params.get("auth_user"),
+                "PostgreSQL drain requires a configured PgBouncer lookup role for custom authentication")
+        return "cnpg_pooler_pgbouncer"
+    require(isinstance(role, str) and PG_AUTH_ROLE.fullmatch(role), "invalid PgBouncer lookup role")
+    require(pooler_spec.get("authQuery") and pooler_spec.get("serverTLSSecret", {}).get("name")
+            and params.get("auth_user", role) == role,
+            "the configured PgBouncer lookup role does not match the pooler's TLS authentication")
+    hba = cluster["spec"].get("postgresql", {}).get("pg_hba", [])
+    require(any(rule.split() == ["hostssl", "postgres", role, "all", "cert"] for rule in hba),
+            "the configured PgBouncer lookup role requires a dedicated PostgreSQL certificate authentication rule")
+    return role
+
+
 @traced("postgres_drain_sessions")
 def pg_drain(site, peer, cluster):
     pooler = site.config["postgres"]["pooler"]
-    pooler_spec = site.get("poolers.postgresql.cnpg.io", pooler)["spec"]["pgbouncer"]
-    require(not pooler_spec.get("authQuerySecret")
-            and not pooler_spec.get("authQuery")
-            and not any(pooler_spec.get("parameters", {}).get(key) for key in ("auth_user", "auth_dbname")),
-            "PostgreSQL drain requires the built-in PgBouncer authentication configuration")
+    auth_role = pg_pooler_auth_role(site, cluster)
     disconnect_proxy(site, f"cnpg.io/poolerName={pooler}", deployment=pooler)
     wait_for(lambda: verify_admission(site, peer, "postgres", "closed"),
              "former writer admission changed after pooler replacement")
-    pods = site.get("pods", None, "-l", f"cnpg.io/cluster={cluster},cnpg.io/podRole=instance")
+    name = cluster["metadata"]["name"]
+    pods = site.get("pods", None, "-l", f"cnpg.io/cluster={name},cnpg.io/podRole=instance")
     instances = [pod["metadata"]["name"] for pod in pods["items"] if not pod["metadata"].get("deletionTimestamp")]
     require(instances, f"no PostgreSQL members found at {site.key}")
     for instance in instances:
         emit("requested", "drain_member_sessions", site=site.key, member=instance)
         # A new pooler may keep its certificate-authenticated password lookup
         # connection open while its ordinary client ingress is fenced.
-        app_sessions = """
+        app_sessions = f"""
           backend_type='client backend' AND client_addr IS NOT NULL AND pid<>pg_backend_pid()
-          AND (usename='cnpg_pooler_pgbouncer' AND datname='postgres' AND state='idle') IS NOT TRUE
+          AND (usename='{auth_role}' AND datname='postgres' AND state='idle') IS NOT TRUE
         """
         pg_query(site, instance, f"SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE {app_sessions}")
         remaining = f"""
@@ -381,13 +401,15 @@ def pg_preflight(source, standby):
             "the clusters disagree on the configured PostgreSQL writer")
     require(a["spec"]["replica"]["source"] == bid and b["spec"]["replica"]["source"] == aid,
             "the reverse PostgreSQL sources are not configured")
+    for site, cluster in ((source, a), (standby, b)):
+        pg_pooler_auth_role(site, cluster)
     return a, b, aid, bid
 
 
 @traced("postgres_drain_and_wal_barrier")
 def pg_prepare(source, standby):
     a, b, aid, bid = pg_preflight(source, standby)
-    pg_drain(source, standby, a["metadata"]["name"])
+    pg_drain(source, standby, a)
     a, _, source_state = pg_role(source)
     require(not source_state["recovery"], "source writer changed during drain")
     committed = lsn_number(source_state["position"])

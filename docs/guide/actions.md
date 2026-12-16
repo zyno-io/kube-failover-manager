@@ -119,6 +119,13 @@ The profile selects the inventory, access Secret, and local service
 account. The templates run on the failover-site coordinator in both
 directions.
 
+If a PostgreSQL site uses a locally issued PgBouncer upstream certificate,
+set `postgres.poolerAuthRole` for that site in the runbook inventory. Use
+the dedicated lookup role that PgBouncer uses in the `postgres` database.
+KFM checks the pooler and the role's certificate authentication rule
+before closing admission. The drain preserves idle lookup sessions for
+that role while terminating application sessions.
+
 The handoff step fences writers and transfers the role. The verification
 step writes a marker, checks reverse replication, and reopens target
 admission. The default Job deadline is 30 minutes. PostgreSQL verification
