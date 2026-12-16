@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -97,6 +98,7 @@ func (a api) findAllocation(ctx context.Context, t target) (reservation, error) 
 type allocationClaim func(context.Context, target) error
 
 func (a api) resolveAllocation(ctx context.Context, t target, claim allocationClaim) (reservation, error) {
+	slog.Info("Looking up reservation by allocation label", "region", t.Region, "family", t.Allocation.IPType)
 	r, err := a.findAllocation(ctx, t)
 	if err != nil || r.ID != "" {
 		return r, err
@@ -111,6 +113,7 @@ func (a api) resolveAllocation(ctx context.Context, t target, claim allocationCl
 	if err != nil {
 		return reservation{}, err
 	}
+	slog.Info("Claiming the provider allocation slot", "region", t.Region)
 	if err := claim(ctx, t); err != nil {
 		return reservation{}, err
 	}
@@ -119,7 +122,9 @@ func (a api) resolveAllocation(ctx context.Context, t target, claim allocationCl
 	var created struct {
 		ReservedIP reservation `json:"reserved_ip"`
 	}
+	slog.Info("Submitting provider allocation request", "region", t.Region)
 	createErr := a.request(ctx, http.MethodPost, "/reserved-ips", body, &created)
+	slog.Info("Checking provider inventory after allocation", "create_response_ok", createErr == nil)
 	if createErr == nil {
 		if err := created.ReservedIP.validateAllocation(t); err != nil {
 			return reservation{}, err
@@ -127,7 +132,7 @@ func (a api) resolveAllocation(ctx context.Context, t target, claim allocationCl
 	}
 	ticker := time.NewTicker(a.interval)
 	defer ticker.Stop()
-	for {
+	for attempt := 1; ; attempt++ {
 		r, err := a.findAllocation(ctx, t)
 		if err != nil {
 			return reservation{}, errors.Join(createErr, err)
@@ -138,6 +143,7 @@ func (a api) resolveAllocation(ctx context.Context, t target, claim allocationCl
 			}
 			return r, nil
 		}
+		slog.Info("Provider allocation is not visible in inventory yet", "attempt", attempt)
 		select {
 		case <-ctx.Done():
 			return reservation{}, errors.Join(createErr, errors.New("reserved IP allocation was not verified"), ctx.Err())

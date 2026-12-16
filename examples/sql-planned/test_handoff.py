@@ -7,6 +7,30 @@ from unittest.mock import MagicMock, call, patch
 import handoff
 
 
+class RunbookLoggingTests(unittest.TestCase):
+    def test_only_structured_probe_results_are_forwarded(self):
+        lines = "\n".join([
+            "upstream error with secret-value",
+            "KFM_SQL_PROBE attempt=1 outcome=timeout elapsed_ms=7000",
+            "KFM_SQL_PROBE attempt=2 outcome=ok elapsed_ms=35 alias=writer.example:3306",
+            "KFM_SQL_PROBE attempt=2 outcome=ok elapsed_ms=35 alias=secret-value!",
+        ])
+        with patch.object(handoff, "emit") as emit:
+            handoff.relay_probe_events("fo", ["exec", "pod/probe", "--", "/probes/mysql-witness"], lines)
+        self.assertEqual(emit.call_args_list, [
+            call("attempt", "sql_probe", site="fo", attempt=1, outcome="timeout", elapsed_ms=7000, alias=None),
+            call("attempt", "sql_probe", site="fo", attempt=2, outcome="ok", elapsed_ms=35, alias="writer.example:3306"),
+        ])
+
+    def test_wait_reports_retries_without_raw_error_text(self):
+        check = MagicMock(side_effect=[handoff.CommandFailed("connection refused, secret-value"), True])
+        with patch.object(handoff, "emit") as emit, patch.object(handoff.time, "sleep"):
+            self.assertTrue(handoff.wait_for(check, "test_wait"))
+        pending = next(event for event in emit.call_args_list if event.args[0] == "pending")
+        self.assertEqual(pending.kwargs["last_error"], "connection_refused")
+        self.assertNotIn("secret-value", str(emit.call_args_list))
+
+
 class DatabaseHandoffTests(unittest.TestCase):
     def test_postgres_preflight_rejects_a_replica_on_another_timeline(self):
         primary = MagicMock()

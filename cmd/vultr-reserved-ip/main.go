@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -68,6 +69,11 @@ type reservation struct {
 }
 
 func (a api) request(ctx context.Context, method, path string, body []byte, output any) error {
+	started := time.Now()
+	status := 0
+	defer func() {
+		slog.Info("Vultr reservation API request finished", "method", method, "http_status", status, "elapsed_ms", time.Since(started).Milliseconds())
+	}()
 	req, err := http.NewRequestWithContext(ctx, method, a.url+path, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -82,6 +88,7 @@ func (a api) request(ctx context.Context, method, path string, body []byte, outp
 		return fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	defer func() { _ = res.Body.Close() }()
+	status = res.StatusCode
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return fmt.Errorf("%s %s: Vultr API returned HTTP %d", method, path, res.StatusCode)
 	}
@@ -131,6 +138,7 @@ func (a api) reconcile(ctx context.Context, t target, claim allocationClaim) (ta
 		t.ReservationID = r.ID
 		t.Prefix = r.prefix().String()
 	}
+	slog.Info("Verifying reservation against provider inventory", "region", t.Region)
 	if err := a.verifyReservation(ctx, t); err != nil {
 		return target{}, err
 	}
@@ -138,7 +146,11 @@ func (a api) reconcile(ctx context.Context, t target, claim allocationClaim) (ta
 	return t, nil
 }
 
-func run(ctx context.Context, args []string, output io.Writer) error {
+func run(ctx context.Context, args []string, output io.Writer) (err error) {
+	started := time.Now()
+	defer func() {
+		slog.Info("Vultr reservation runbook finished", "success", err == nil, "elapsed_ms", time.Since(started).Milliseconds())
+	}()
 	flags := flag.NewFlagSet("vultr-reserved-ip", flag.ContinueOnError)
 	configPath := flags.String("config", "", "JSON reservation declaration")
 	tokenPath := flags.String("token-file", "/run/vultr/token", "file with the Vultr API token")
@@ -179,6 +191,7 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 		return errors.New("the Vultr token file is empty")
 	}
 
+	slog.Info("Vultr reservation runbook started", "region", t.Region, "allocate", *allocate, "ipv4", *ipv4)
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	a := api{
@@ -211,6 +224,7 @@ func providerClient(ipv4 bool) *http.Client {
 }
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("runbook", "vultr-reserved-ip"))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
