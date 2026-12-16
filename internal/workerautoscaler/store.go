@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 )
@@ -14,12 +16,13 @@ import (
 type phase string
 
 const (
-	queued    phase = "Queued"
-	creating  phase = "Creating"
-	booting   phase = "Booting"
-	admitting phase = "Admitting"
-	ready     phase = "Ready"
-	deleting  phase = "Deleting"
+	queued     phase = "Queued"
+	creating   phase = "Creating"
+	booting    phase = "Booting"
+	admitting  phase = "Admitting"
+	ready      phase = "Ready"
+	deleting   phase = "Deleting"
+	abandoning phase = "AbandoningUnregistered"
 )
 
 type Machine struct {
@@ -39,6 +42,8 @@ type Machine struct {
 
 func (m Machine) providerID() string { return m.Provider + "://" + m.InstanceID }
 
+func (m Machine) removing() bool { return m.Phase == deleting || m.Phase == abandoning }
+
 type State struct {
 	ClusterID string    `json:"clusterID"`
 	Machines  []Machine `json:"machines"`
@@ -47,7 +52,7 @@ type State struct {
 func (s *State) target(pool string) int {
 	count := 0
 	for _, machine := range s.Machines {
-		if machine.Pool == pool && machine.Phase != deleting {
+		if machine.Pool == pool && !machine.removing() {
 			count++
 		}
 	}
@@ -88,7 +93,7 @@ func (s ConfigMapStore) Save(ctx context.Context, state State, version string) e
 		return err
 	}
 	if cm.ResourceVersion != version {
-		return fmt.Errorf("worker inventory version changed")
+		return apierrors.NewConflict(schema.GroupResource{Resource: "configmaps"}, s.Name, fmt.Errorf("worker inventory changed"))
 	}
 	cm.Data["inventory.json"] = string(data)
 	_, err = s.Client.Update(ctx, cm, metav1.UpdateOptions{})

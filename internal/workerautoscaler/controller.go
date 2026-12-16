@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +13,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/util/retry"
 )
 
 var (
@@ -28,7 +28,6 @@ type Controller struct {
 	kube       kubernetes.Interface
 	providers  map[string]Provider
 	enrollment Enrollment
-	mu         sync.Mutex
 }
 
 func New(config Config, store Store, kube kubernetes.Interface, providers map[string]Provider, enrollment Enrollment) (*Controller, error) {
@@ -77,97 +76,117 @@ func (c *Controller) state(ctx context.Context) (State, string, error) {
 
 func machineName(pool string, id uuid.UUID) string { return "kfm-" + pool + "-" + id.String()[:18] }
 
-func (c *Controller) increase(ctx context.Context, id string, delta int) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	pool, err := c.pool(id)
-	if err != nil {
-		return err
-	}
-	state, version, err := c.state(ctx)
-	if err != nil {
-		return err
-	}
-	if delta <= 0 || c.config.PauseGrowth || delta > pool.Max-state.target(id) ||
-		delta > c.config.MaxWorkers-len(state.Machines) {
-		return errLimit
-	}
-	for range delta {
-		key, err := uuid.NewRandom()
+// Retry a known Kubernetes CAS rejection. Never replay an ambiguous API
+// response or a mutation that contacts the cloud provider.
+func (c *Controller) updateInventory(ctx context.Context, mutate func(*State) (bool, error)) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		state, version, err := c.state(ctx)
 		if err != nil {
 			return err
 		}
-		state.Machines = append(state.Machines, Machine{
-			ID: key.String(), Pool: pool.ID, Provider: pool.Provider, Revision: pool.revision(), Name: machineName(pool.ID, key), Phase: queued, Since: time.Now(),
-		})
-	}
-	return c.store.Save(ctx, state, version)
+		changed, err := mutate(&state)
+		if err != nil || !changed {
+			return err
+		}
+		return c.store.Save(ctx, state, version)
+	})
 }
 
-func (c *Controller) decrease(ctx context.Context, id string, count int) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *Controller) increase(ctx context.Context, id string, delta int) error {
 	pool, err := c.pool(id)
 	if err != nil {
 		return err
 	}
-	state, version, err := c.state(ctx)
+	return c.updateInventory(ctx, func(state *State) (bool, error) {
+		if delta <= 0 || c.config.PauseGrowth || delta > pool.Max-state.target(id) ||
+			delta > c.config.MaxWorkers-len(state.Machines) {
+			return false, errLimit
+		}
+		for range delta {
+			key, err := uuid.NewRandom()
+			if err != nil {
+				return false, err
+			}
+			state.Machines = append(state.Machines, Machine{
+				ID: key.String(), Pool: pool.ID, Provider: pool.Provider, Revision: pool.revision(),
+				Name: machineName(pool.ID, key), Phase: queued, Since: time.Now(),
+			})
+		}
+		return true, nil
+	})
+}
+
+func (c *Controller) decrease(ctx context.Context, id string, count int) error {
+	pool, err := c.pool(id)
 	if err != nil {
 		return err
 	}
-	if count <= 0 || state.target(id)-count < pool.Min {
-		return errLimit
-	}
-	for i := len(state.Machines) - 1; i >= 0 && count > 0; i-- {
-		m := state.Machines[i]
-		if m.Pool == id && m.Phase == queued {
-			state.Machines = slices.Delete(state.Machines, i, i+1)
-			count--
+	return c.updateInventory(ctx, func(state *State) (bool, error) {
+		if count <= 0 || state.target(id)-count < pool.Min {
+			return false, errLimit
 		}
-	}
-	if count != 0 {
-		return fmt.Errorf("%w: only queued requests can be canceled", errUnsafe)
-	}
-	return c.store.Save(ctx, state, version)
+		remaining := count
+		for i := len(state.Machines) - 1; i >= 0 && remaining > 0; i-- {
+			m := state.Machines[i]
+			if m.Pool == id && m.Phase == queued {
+				state.Machines = slices.Delete(state.Machines, i, i+1)
+				remaining--
+			}
+		}
+		if remaining != 0 {
+			return false, fmt.Errorf("%w: only queued requests can be canceled", errUnsafe)
+		}
+		return true, nil
+	})
 }
 
 type nodeRef struct{ Name, ProviderID string }
 
 func (c *Controller) remove(ctx context.Context, id string, ref nodeRef) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	pool, err := c.pool(id)
 	if err != nil {
 		return err
 	}
-	state, version, err := c.state(ctx)
-	if err != nil {
-		return err
-	}
-	index := slices.IndexFunc(state.Machines, func(m Machine) bool {
-		return m.Pool == id && m.Name == ref.Name && m.InstanceID != "" && m.providerID() == ref.ProviderID
+	return c.updateInventory(ctx, func(state *State) (bool, error) {
+		index := slices.IndexFunc(state.Machines, func(m Machine) bool {
+			return m.Pool == id && m.InstanceID != "" && m.providerID() == ref.ProviderID &&
+				(m.Name == ref.Name || m.providerID() == ref.Name)
+		})
+		if index == -1 {
+			return false, fmt.Errorf("%w: candidate is not owned by group", errUnsafe)
+		}
+		m := &state.Machines[index]
+		if m.removing() {
+			return false, nil
+		}
+		if c.config.PauseRemoval {
+			return false, errLimit
+		}
+		if slices.ContainsFunc(state.Machines, Machine.removing) {
+			return false, fmt.Errorf("%w: another worker removal is in progress", errUnsafe)
+		}
+		if ref.Name == ref.ProviderID {
+			if m.Phase != booting || time.Since(m.Since) <= pool.timeout() {
+				return false, fmt.Errorf("%w: worker has not exceeded its boot deadline", errUnsafe)
+			}
+			if err := c.unregisteredSafe(ctx, *m); err != nil {
+				return false, fmt.Errorf("%w: %v", errUnsafe, err)
+			}
+			m.Phase, m.Reason = abandoning, ""
+			return true, nil
+		}
+		if state.target(id)-1 < pool.Min {
+			return false, errLimit
+		}
+		if m.Phase != ready || time.Since(m.Since) < time.Duration(pool.MinAgeSeconds)*time.Second {
+			return false, fmt.Errorf("%w: the worker has not reached its minimum Ready age", errUnsafe)
+		}
+		if err := c.drained(ctx, pool, *m); err != nil {
+			return false, fmt.Errorf("%w: %v", errUnsafe, err)
+		}
+		m.Phase, m.Reason = deleting, ""
+		return true, nil
 	})
-	if index == -1 {
-		return fmt.Errorf("%w: candidate is not owned by group", errUnsafe)
-	}
-	m := &state.Machines[index]
-	if m.Phase == deleting {
-		return nil
-	}
-	if c.config.PauseRemoval || state.target(id)-1 < pool.Min {
-		return errLimit
-	}
-	if slices.ContainsFunc(state.Machines, func(m Machine) bool { return m.Phase == deleting }) {
-		return fmt.Errorf("%w: another worker removal is in progress", errUnsafe)
-	}
-	if m.Phase != ready || time.Since(m.Since) < time.Duration(pool.MinAgeSeconds)*time.Second {
-		return fmt.Errorf("%w: the worker has not reached its minimum Ready age", errUnsafe)
-	}
-	if err := c.drained(ctx, pool, *m); err != nil {
-		return fmt.Errorf("%w: %v", errUnsafe, err)
-	}
-	m.Phase, m.Reason = deleting, ""
-	return c.store.Save(ctx, state, version)
 }
 
 func (c *Controller) Run(ctx context.Context) {
@@ -275,34 +294,55 @@ func (c *Controller) reconcileMachine(ctx context.Context, p Pool, provider Prov
 			return false, nil
 		}
 		return false, c.enroll(ctx, p, provider, m, *instance)
-	case deleting:
-		if instance == nil {
-			return c.removeNode(ctx, *m)
-		}
-		if c.config.PauseRemoval {
-			m.Reason = "RemovalPaused"
-			return false, nil
-		}
-		if err := c.deletionFloor(ctx, p, *m, state); err != nil {
-			return false, err
-		}
-		attached, err := provider.VolumesAttached(ctx, *m)
-		if err != nil {
-			return false, err
-		}
-		if attached {
-			m.Reason = "VultrVolumeStillAttached"
-			return false, nil
-		}
-		if err := c.drained(ctx, p, *m); err != nil {
-			return false, err
-		}
-		m.Reason = "WaitingForProviderDeletion"
-		return false, provider.Delete(ctx, *m)
+	case deleting, abandoning:
+		return c.reconcileRemoval(ctx, p, provider, m, state, instance != nil)
 	default:
 		return false, fmt.Errorf("unknown worker lifecycle phase %q", m.Phase)
 	}
 	return false, nil
+}
+
+func (c *Controller) reconcileRemoval(
+	ctx context.Context, p Pool, provider Provider, m *Machine, state State, exists bool,
+) (bool, error) {
+	// The synthetic CA Node has no Kubernetes UID. A late registration
+	// must be verified separately before reclaiming this inventory record.
+	if m.Phase == abandoning {
+		if err := c.unregisteredSafe(ctx, *m); err != nil {
+			return false, err
+		}
+		if !exists {
+			return true, nil
+		}
+	} else if !exists {
+		return c.removeNode(ctx, *m)
+	}
+	if c.config.PauseRemoval {
+		m.Reason = "RemovalPaused"
+		return false, nil
+	}
+	attached, err := provider.VolumesAttached(ctx, *m)
+	if err != nil {
+		return false, err
+	}
+	if attached {
+		m.Reason = "VultrVolumeStillAttached"
+		return false, nil
+	}
+	if m.Phase == abandoning {
+		if err := c.unregisteredSafe(ctx, *m); err != nil {
+			return false, err
+		}
+	} else {
+		if err := c.deletionFloor(ctx, p, *m, state); err != nil {
+			return false, err
+		}
+		if err := c.drained(ctx, p, *m); err != nil {
+			return false, err
+		}
+	}
+	m.Reason = "WaitingForProviderDeletion"
+	return false, provider.Delete(ctx, *m)
 }
 
 func nodeReady(node *corev1.Node) bool {

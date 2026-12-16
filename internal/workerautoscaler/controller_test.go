@@ -11,10 +11,14 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	ca "k8s.io/autoscaler/cluster-autoscaler/cloudprovider/externalgrpc/protos"
 	"k8s.io/client-go/kubernetes/fake"
+	kubetesting "k8s.io/client-go/testing"
 )
 
 type fakeProvider struct {
@@ -306,5 +310,99 @@ func TestWorkerPatchRejectsControlPlaneAndIncludesStartupTaint(t *testing.T) {
 		if err != nil || len(patch) == 0 {
 			t.Fatalf("worker patch failed: %v", err)
 		}
+	}
+}
+
+func TestScaleUpRetriesConfirmedInventoryConflict(t *testing.T) {
+	c, provider, client := newFixture(t)
+	updates := 0
+	client.PrependReactor("update", "configmaps", func(kubetesting.Action) (bool, runtime.Object, error) {
+		updates++
+		if updates == 1 {
+			return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "configmaps"}, "inventory", errors.New("another request committed"))
+		}
+		return false, nil, nil
+	})
+	if err := c.increase(t.Context(), testPool().ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := current(t, c); got.Phase != queued || updates != 2 || provider.creates != 0 {
+		t.Fatalf("inventory conflict did not retry exactly the pure intent update: %+v, updates=%d", got, updates)
+	}
+}
+
+func TestAutoscalerFindsUnregisteredWorkerByProviderID(t *testing.T) {
+	c, provider, _ := newFixture(t)
+	ctx := t.Context()
+	if err := c.increase(ctx, testPool().ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	provider.instance = &Instance{ID: "unregistered"}
+	if err := c.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	api := &cloudProvider{controller: c}
+	id := current(t, c).providerID()
+	response, err := api.NodeGroupForNode(ctx, &ca.NodeGroupForNodeRequest{Node: &ca.ExternalGrpcNode{
+		Name: id, ProviderID: id,
+	}})
+	if err != nil || response.GetNodeGroup().GetId() != testPool().ID {
+		t.Fatalf("upstream synthetic node was not mapped to the pending pool: %v %v", response, err)
+	}
+}
+
+func TestReclaimOfTimedOutUnregisteredWorkerStopsOnLateRegistration(t *testing.T) {
+	c, provider, client := newFixture(t)
+	ctx := t.Context()
+	p := testPool()
+	if err := c.increase(ctx, p.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	provider.instance = &Instance{ID: "never-registered"}
+	if err := c.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	state, version, err := c.state(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &state.Machines[0]
+	synthetic := nodeRef{Name: m.providerID(), ProviderID: m.providerID()}
+	if err := c.remove(ctx, p.ID, synthetic); !errors.Is(err, errUnsafe) {
+		t.Fatalf("pre-deadline removal was accepted: %v", err)
+	}
+	m.Since = time.Now().Add(-p.timeout() - time.Minute)
+	if err := c.store.Save(ctx, state, version); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.remove(ctx, p.ID, synthetic); err != nil {
+		t.Fatal(err)
+	}
+	nodes := client.CoreV1().Nodes()
+	if _, err := nodes.Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: m.Name, UID: "late-uid"}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if provider.deletes != 0 || current(t, c).Phase != abandoning {
+		t.Fatal("late registration did not block reclamation")
+	}
+	if err := nodes.Delete(ctx, m.Name, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if provider.deletes != 1 {
+		t.Fatalf("provider delete was called %d times", provider.deletes)
+	}
+	provider.instance = nil
+	if err := c.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	final, _, err := c.state(ctx)
+	if err != nil || len(final.Machines) != 0 {
+		t.Fatalf("reclamation did not release inventory: %+v %v", final, err)
 	}
 }

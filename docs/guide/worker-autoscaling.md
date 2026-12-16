@@ -163,8 +163,10 @@ a UID precondition. Kubernetes owns Pod termination policy. Workload PVCs
 and their reclaim policies remain with the storage stack.
 
 Inspect the inventory and controller logs for pending, blocked, admitted
-or deleting workers. A timed-out boot or uncertain provider outcome
-remains recorded. Correct the prerequisite or inspect the identified
-instance before an operator reclaims it. A lost gRPC increase response has
+or deleting workers. After a known instance exceeds its boot deadline,
+CA can reclaim it by provider ID if it has never registered a Kubernetes
+Node, has no Pods targeting its name, and has no Kubernetes or provider
+volume attachments. A late registration or uncertain provider create
+requires operator reconciliation before releasing the reservation. A lost gRPC increase response has
 no request identifier in CA's protocol. Use CA's fresh target size on the
 next scheduling loop and keep pool and site budgets explicit.

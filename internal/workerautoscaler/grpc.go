@@ -54,7 +54,10 @@ func (s *cloudProvider) NodeGroupForNode(ctx context.Context, request *ca.NodeGr
 	}
 	target := request.GetNode()
 	for _, m := range state.Machines {
-		if m.InstanceID != "" && m.Name == target.GetName() && m.providerID() == target.GetProviderID() {
+		// CA uses a synthetic Node named after the provider ID while
+		// an instance is booting and has yet to register.
+		if m.InstanceID != "" && m.providerID() == target.GetProviderID() &&
+			(m.Name == target.GetName() || m.providerID() == target.GetName()) {
 			pool, err := s.controller.pool(m.Pool)
 			if err != nil {
 				return nil, grpcError(err)
@@ -112,7 +115,7 @@ func (s *cloudProvider) NodeGroupNodes(ctx context.Context, request *ca.NodeGrou
 		switch m.Phase {
 		case ready:
 			instanceState = ca.InstanceStatus_instanceRunning
-		case deleting:
+		case deleting, abandoning:
 			instanceState = ca.InstanceStatus_instanceDeleting
 		}
 		response.Instances = append(response.Instances, &ca.Instance{

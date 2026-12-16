@@ -244,12 +244,37 @@ func (c *Controller) drained(ctx context.Context, p Pool, m Machine) error {
 			return fmt.Errorf("waiting for Kubernetes to terminate Pod %s/%s", pod.Namespace, pod.Name)
 		}
 	}
+	return c.verifyNoVolumeAttachments(ctx, m.Name)
+}
+
+func (c *Controller) unregisteredSafe(ctx context.Context, m Machine) error {
+	if m.NodeUID != "" {
+		return fmt.Errorf("worker already has a recorded Kubernetes Node UID")
+	}
+	_, err := c.kube.CoreV1().Nodes().Get(ctx, m.Name, metav1.GetOptions{})
+	if err == nil {
+		return fmt.Errorf("worker registered while the boot request was expiring")
+	}
+	if !apierrors.IsNotFound(err) {
+		return err
+	}
+	pods, err := c.nodePods(ctx, m.Name)
+	if err != nil {
+		return err
+	}
+	if len(pods) != 0 {
+		return fmt.Errorf("Pods still target the unregistered worker")
+	}
+	return c.verifyNoVolumeAttachments(ctx, m.Name)
+}
+
+func (c *Controller) verifyNoVolumeAttachments(ctx context.Context, name string) error {
 	attachments, err := c.kube.StorageV1().VolumeAttachments().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return err
 	}
 	for _, attachment := range attachments.Items {
-		if attachment.Spec.NodeName == m.Name {
+		if attachment.Spec.NodeName == name {
 			return fmt.Errorf("waiting for Kubernetes to remove VolumeAttachment %s", attachment.Name)
 		}
 	}
