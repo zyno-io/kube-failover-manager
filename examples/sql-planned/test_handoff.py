@@ -32,6 +32,37 @@ class RunbookLoggingTests(unittest.TestCase):
 
 
 class DatabaseHandoffTests(unittest.TestCase):
+    def test_postgres_pooler_accepts_the_declared_certificate_lookup_role(self):
+        role = "pooler.trusted.example"
+        site = MagicMock()
+        site.config = {"postgres": {"pooler": "pg-pooler", "poolerAuthRole": role}}
+        spec = {"authQuery": "SELECT * FROM lookup($1)", "serverTLSSecret": {"name": "pooler-upstream"}}
+        site.get.return_value = {"spec": {"pgbouncer": spec}}
+        cluster = {"spec": {"postgresql": {"pg_hba": [f"hostssl postgres {role} all cert"]}}}
+        self.assertEqual(handoff.pg_pooler_auth_role(site, cluster), role)
+
+        spec["parameters"] = {"auth_user": "other_role"}
+        with self.assertRaisesRegex(handoff.CheckFailed, "does not match"):
+            handoff.pg_pooler_auth_role(site, cluster)
+
+    def test_postgres_rejects_unconfigured_custom_pooler_before_changing_gates(self):
+        source = MagicMock()
+        source.config = {"postgres": {"pooler": "pg-pooler", "helmRelease": "pg"}}
+        source.get.return_value = {"spec": {"pgbouncer": {"authQuery": "SELECT * FROM lookup($1)"}}}
+        source.kubectl.return_value = "yes"
+        standby = MagicMock(config=source.config)
+        standby.kubectl.return_value = "yes"
+        writer = {"recovery": False, "system": "123", "position": "0/FF", "timeline": 2}
+        replica = dict(writer, recovery=True)
+        primary_cluster = {"spec": {"replica": {"primary": "pri", "source": "fo"}}}
+        standby_cluster = {"spec": {"replica": {"primary": "pri", "source": "pri"}}}
+        roles = [(standby_cluster, "fo", replica), (primary_cluster, "pri", writer)]
+        with patch.object(handoff, "pg_role", side_effect=roles):
+            with self.assertRaisesRegex(handoff.CheckFailed, "requires a configured PgBouncer lookup role"):
+                handoff.run_handoff("postgres", "handoff", source, standby)
+        source.set_gate.assert_not_called()
+        standby.set_gate.assert_not_called()
+
     def test_postgres_preflight_rejects_a_replica_on_another_timeline(self):
         primary = MagicMock()
         standby = MagicMock()
@@ -91,6 +122,7 @@ class DatabaseHandoffTests(unittest.TestCase):
             return replica, "pg-fo", replica_state
 
         with (patch.object(handoff, "pg_role", side_effect=read),
+              patch.object(handoff, "pg_pooler_auth_role"),
               patch.object(handoff, "pg_drain"),
               patch.object(handoff, "wait_for", side_effect=lambda check, *_: check())):
             with self.assertRaisesRegex(RuntimeError, "another system ID"):
@@ -130,6 +162,7 @@ class DatabaseHandoffTests(unittest.TestCase):
             return replica, "pg-fo", follower
 
         with (patch.object(handoff, "pg_role", side_effect=read),
+              patch.object(handoff, "pg_pooler_auth_role"),
               patch.object(handoff, "pg_drain"),
               patch.object(handoff, "wait_for", side_effect=lambda check, *_: check()),
               patch.object(handoff, "pg_query") as query):
