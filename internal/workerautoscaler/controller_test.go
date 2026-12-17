@@ -209,6 +209,47 @@ func TestAmbiguousCreateResumesByLookupAndCountsAgainstBudget(t *testing.T) {
 	}
 }
 
+func TestRejectedCreateRetriesAfterRestartAndDelay(t *testing.T) {
+	c, provider, _ := newFixture(t)
+	ctx := t.Context()
+	if err := c.increase(ctx, testPool().ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	provider.createError = ErrCreateRejected
+	if err := c.reconcile(ctx); !errors.Is(err, ErrCreateRejected) {
+		t.Fatalf("expected a recorded rejection, got %v", err)
+	}
+	rejected := current(t, c)
+	if rejected.Phase != queued || rejected.Reason != createRejectedReason {
+		t.Fatalf("expected a queued request after rejection, got %+v", rejected)
+	}
+	restarted, err := New(c.config, c.store, c.kube, c.providers, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.createError = nil
+	provider.instance = &Instance{ID: "owned"}
+	if err := restarted.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if provider.creates != 1 {
+		t.Fatal("retried before the persistent delay elapsed")
+	}
+	if err := restarted.updateInventory(ctx, func(state *State) (bool, error) {
+		state.Machines[0].Since = time.Now().Add(-createRejectedRetryDelay)
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := current(t, restarted)
+	if provider.creates != 2 || got.ID != rejected.ID || got.Phase != booting || got.InstanceID != provider.instance.ID {
+		t.Fatalf("expected the same request to advance after retry, got %+v", got)
+	}
+}
+
 func TestDiskBootAndProviderIDBeforeRemovingStartupTaint(t *testing.T) {
 	c, provider, client := newFixture(t)
 	ctx := t.Context()

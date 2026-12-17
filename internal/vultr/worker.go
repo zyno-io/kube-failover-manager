@@ -63,6 +63,10 @@ func (c *WorkerClient) request(ctx context.Context, method, path string, input, 
 	if response.StatusCode == http.StatusNotFound {
 		return errNotFound
 	}
+	if method == http.MethodPost && path == "/instances" &&
+		(response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden) {
+		return fmt.Errorf("%w: Vultr HTTP %d", worker.ErrCreateRejected, response.StatusCode)
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("call Vultr (%s): HTTP %d", method, response.StatusCode)
 	}

@@ -22,6 +22,11 @@ var (
 	errUnsafe = errors.New("worker lifecycle precondition failed")
 )
 
+const (
+	createRejectedRetryDelay = time.Minute
+	createRejectedReason     = "CreateRejected"
+)
+
 type Controller struct {
 	config     Config
 	store      Store
@@ -257,20 +262,11 @@ func (c *Controller) reconcile(ctx context.Context) error {
 			return c.store.Save(ctx, state, version)
 		}
 		if m.Phase == queued {
-			if inFlight >= c.config.MaxBooting || c.config.PauseGrowth {
+			if inFlight >= c.config.MaxBooting || c.config.PauseGrowth ||
+				(m.Reason == createRejectedReason && time.Since(m.Since) < createRejectedRetryDelay) {
 				continue
 			}
-			m.Phase, m.Since = creating, time.Now()
-			// Commit the create intent before calling Vultr. An uncertain create is
-			// recovered by inventory lookup and is never issued a second time.
-			if err := c.store.Save(ctx, state, version); err != nil {
-				return err
-			}
-			id, err := provider.Create(ctx, pool, *m)
-			if err != nil {
-				return fmt.Errorf("%s create outcome requires provider reconciliation: %w", m.Name, err)
-			}
-			return c.recordCreated(ctx, *m, id)
+			return c.createWorker(ctx, pool, provider, state, version, m)
 		}
 		previous := *m
 		remove, err := c.reconcileMachine(ctx, pool, provider, m, state)
@@ -287,6 +283,39 @@ func (c *Controller) reconcile(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (c *Controller) createWorker(ctx context.Context, pool Pool, provider Provider, state State, version string, m *Machine) error {
+	m.Phase, m.Since, m.Reason = creating, time.Now(), ""
+	// Commit the create intent before calling the provider. Recover an
+	// uncertain result by inventory lookup.
+	if err := c.store.Save(ctx, state, version); err != nil {
+		return err
+	}
+	id, err := provider.Create(ctx, pool, *m)
+	if errors.Is(err, ErrCreateRejected) {
+		if saveErr := c.requeueRejectedCreate(ctx, *m); saveErr != nil {
+			return errors.Join(err, saveErr)
+		}
+		return fmt.Errorf("%s create will retry: %w", m.Name, err)
+	}
+	if err != nil {
+		return fmt.Errorf("%s create outcome requires provider reconciliation: %w", m.Name, err)
+	}
+	return c.recordCreated(ctx, *m, id)
+}
+
+func (c *Controller) requeueRejectedCreate(ctx context.Context, rejected Machine) error {
+	return c.updateInventory(ctx, func(state *State) (bool, error) {
+		for index := range state.Machines {
+			m := &state.Machines[index]
+			if m.ID == rejected.ID && m.Phase == creating && m.Since.Equal(rejected.Since) && m.InstanceID == "" {
+				m.Phase, m.Since, m.Reason = queued, time.Now(), createRejectedReason
+				return true, nil
+			}
+		}
+		return false, fmt.Errorf("create intent changed before rejection was recorded")
+	})
 }
 
 func (c *Controller) recordCreated(ctx context.Context, machine Machine, id string) error {

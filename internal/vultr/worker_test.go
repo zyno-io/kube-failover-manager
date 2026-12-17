@@ -2,6 +2,7 @@ package vultr
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,24 @@ import (
 
 	worker "github.com/zyno-io/k8s-failover-manager/internal/workerautoscaler"
 )
+
+func TestWorkerCreateRecognizesDefinitiveAuthorizationRejections(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+			}))
+			defer server.Close()
+			api := NewWorkerClient("test-token", "edge")
+			api.baseURL = server.URL + "/v2"
+			_, err := api.Create(t.Context(), worker.Pool{}, worker.Machine{})
+			wantRejection := status == http.StatusUnauthorized || status == http.StatusForbidden
+			if err == nil || errors.Is(err, worker.ErrCreateRejected) != wantRejection {
+				t.Fatalf("unexpected error for HTTP %d: %v", status, err)
+			}
+		})
+	}
+}
 
 func TestWorkerProviderUsesVPCAndRejectsForeignInventory(t *testing.T) {
 	const id = "ac95bf4d-0f6d-4017-b94f-0ef500f9085f"

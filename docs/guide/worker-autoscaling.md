@@ -221,8 +221,9 @@ a UID precondition. Kubernetes owns Pod termination policy. Workload PVCs
 and their reclaim policies remain with the storage stack.
 
 Inspect the inventory and controller logs for pending, blocked, admitted
-or deleting workers. After a known instance exceeds its boot deadline,
-CA can reclaim it by provider ID if it has never registered a Kubernetes
+or deleting workers. Vultr HTTP 401 and 403 responses to an instance create
+requeue the request with a one-minute delay. After a known instance exceeds
+its boot deadline, CA can reclaim it by provider ID if it has never registered a Kubernetes
 Node, has no Pods targeting its name, and has no Kubernetes or provider
 volume attachments. A late registration or uncertain provider create
 requires operator reconciliation before releasing the reservation. A lost gRPC increase response has
