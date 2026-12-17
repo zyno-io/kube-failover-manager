@@ -213,11 +213,16 @@ func TestDiskBootAndProviderIDBeforeRemovingStartupTaint(t *testing.T) {
 	c, provider, client := newFixture(t)
 	ctx := t.Context()
 	p := testPool()
+	const instanceID = "eaedb42b-51dc-4ecb-a0c1-e68aad162c8f"
+	const driver = "block.csi.vultr.com"
+	p.CSI = &CSIConfig{Driver: driver, TopologyKey: "region", TopologyValue: "ATL", VolumeLimit: 11}
+	p.Labels["region"] = "ATL"
+	c.config.Pools = []Pool{p}
 	if err := c.increase(ctx, p.ID, 1); err != nil {
 		t.Fatal(err)
 	}
 	provider.iso = true
-	provider.instance = &Instance{ID: "owned", Address: netip.MustParseAddr("10.5.0.10"), Active: true}
+	provider.instance = &Instance{ID: instanceID, Address: netip.MustParseAddr("10.5.0.10"), Active: true}
 	if err := c.reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -248,11 +253,44 @@ func TestDiskBootAndProviderIDBeforeRemovingStartupTaint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if node.Labels[VerifiedInstanceLabel] != "" || node.Labels[VerifiedRegionLabel] != "" {
+		t.Fatal("CSI identity was published before disk boot")
+	}
 	node.Status.NodeInfo.BootID = "disk-boot"
 	if _, err := nodes.UpdateStatus(ctx, node, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	for range 3 {
+	if err := c.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	node, err = nodes.Get(ctx, m.Name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if node.Labels[VerifiedInstanceLabel] != instanceID || node.Labels[VerifiedRegionLabel] != "atl" ||
+		node.Spec.ProviderID != "vultr://"+instanceID || !hasStartupTaint(node) {
+		t.Fatalf("CSI must receive the verified identity before admission: %+v", node.Labels)
+	}
+	node.Labels["region"] = "ATL"
+	if _, err := nodes.Update(ctx, node, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := current(t, c); got.Phase != booting {
+		t.Fatalf("worker admitted before CSI registration: %+v", got)
+	}
+	if _, err := client.StorageV1().CSINodes().Create(ctx, &storagev1.CSINode{
+		ObjectMeta: metav1.ObjectMeta{Name: m.Name},
+		Spec: storagev1.CSINodeSpec{Drivers: []storagev1.CSINodeDriver{{
+			Name: driver, NodeID: instanceID, TopologyKeys: []string{"region"},
+			Allocatable: &storagev1.VolumeNodeResources{Count: &p.CSI.VolumeLimit},
+		}}},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
 		if err := c.reconcile(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -261,7 +299,7 @@ func TestDiskBootAndProviderIDBeforeRemovingStartupTaint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if current(t, c).Phase != ready || node.Spec.ProviderID != "vultr://owned" || hasStartupTaint(node) {
+	if current(t, c).Phase != ready || node.Spec.ProviderID != "vultr://"+instanceID || hasStartupTaint(node) {
 		t.Fatalf("worker failed admission: %+v", node.Spec)
 	}
 }

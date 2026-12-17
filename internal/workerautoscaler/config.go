@@ -17,6 +17,10 @@ import (
 const (
 	PoolLabel    = "kfm.zyno.io/worker-pool"
 	StartupTaint = "kfm.zyno.io/worker-startup"
+	// These labels are written by KFM after provider and disk-boot verification.
+	// NodeRestriction prevents a worker kubelet from publishing them.
+	VerifiedInstanceLabel = "kfm.zyno.io.node-restriction.kubernetes.io/instance-id"
+	VerifiedRegionLabel   = "kfm.zyno.io.node-restriction.kubernetes.io/region"
 )
 
 type Config struct {
@@ -99,6 +103,9 @@ func (p Pool) validate(clusterMax int) error {
 	if err != nil || len(sum) != sha256.Size || strings.ToLower(p.WorkerConfigSHA256) != p.WorkerConfigSHA256 {
 		return fmt.Errorf("configure a lowercase SHA-256 digest for the rendered worker config")
 	}
+	if p.Provider == "vultr" && p.CSI != nil && len(validation.IsDNS1123Label(p.Region)) != 0 {
+		return fmt.Errorf("configure a valid Vultr region for CSI registration")
+	}
 	return p.validateTemplate()
 }
 
@@ -110,7 +117,8 @@ func (p Pool) validateTemplate() error {
 		}
 	}
 	for key, value := range p.Labels {
-		if key == PoolLabel || key == corev1.LabelHostname || len(validation.IsQualifiedName(key)) != 0 ||
+		if key == PoolLabel || key == corev1.LabelHostname || key == VerifiedInstanceLabel || key == VerifiedRegionLabel ||
+			len(validation.IsQualifiedName(key)) != 0 ||
 			len(validation.IsValidLabelValue(value)) != 0 {
 			return fmt.Errorf("invalid or reserved template label %q", key)
 		}

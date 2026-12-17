@@ -167,10 +167,16 @@ labels and startup taint, and checks the Node's name, UID, private IP and
 placement. After the initial registration it detaches the ISO and waits for
 a different boot ID, Node Ready, the Pod CIDR, and configured infrastructure
 DaemonSets and CSI registration. Configure each required infrastructure
-DaemonSet to tolerate `kfm.zyno.io/worker-startup:NoSchedule`. KFM checks or
-sets `spec.providerID`, then clears the startup taint. Add routing, registry,
-network isolation and workload probes to cluster commissioning before
-enabling production growth.
+DaemonSet to tolerate `kfm.zyno.io/worker-startup:NoSchedule`. For Vultr
+pools with CSI enabled, KFM publishes the verified instance ID and region
+as `instance-id` and `region` labels in the
+`kfm.zyno.io.node-restriction.kubernetes.io` namespace after disk boot.
+A private CSI node plugin can use those labels with the matching
+`spec.providerID` before registering. Enable the Kubernetes Node authorizer
+and NodeRestriction admission plugin to protect the labels from kubelet
+writes. KFM clears the startup taint after the CSI registration and other
+readiness checks pass. Add routing, registry, network isolation and
+workload probes to cluster commissioning before enabling production growth.
 
 ## Connect Cluster Autoscaler
 

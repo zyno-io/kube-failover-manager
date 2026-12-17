@@ -64,12 +64,9 @@ func (c *Controller) enroll(ctx context.Context, p Pool, provider Provider, m *M
 			m.Reason = "WaitingForDiskBootAndReadiness"
 			return nil
 		}
-		if node.Spec.ProviderID == "" {
-			node.Spec.ProviderID = m.providerID()
-			if _, err := nodes.Update(ctx, node, metav1.UpdateOptions{}); err != nil {
-				return err
-			}
-			return nil
+		if setVerifiedNodeIdentity(node, p, *m) {
+			_, err := nodes.Update(ctx, node, metav1.UpdateOptions{})
+			return err
 		}
 		if err := c.qualify(ctx, p, node, *m); err != nil {
 			return err
@@ -93,6 +90,25 @@ func (c *Controller) enroll(ctx context.Context, p Pool, provider Provider, m *M
 	}
 	m.Phase, m.Since, m.Reason = ready, time.Now(), ""
 	return nil
+}
+
+// A private CSI node plugin can obtain its Vultr identity before it registers.
+// Publish the protected labels only after confirming the bound worker has
+// booted from disk. The Node UID and provider are checked before this call.
+func setVerifiedNodeIdentity(node *corev1.Node, p Pool, m Machine) bool {
+	changed := node.Spec.ProviderID == ""
+	if changed {
+		node.Spec.ProviderID = m.providerID()
+	}
+	if p.Provider != "vultr" || p.CSI == nil {
+		return changed
+	}
+	if node.Labels[VerifiedInstanceLabel] == m.InstanceID && node.Labels[VerifiedRegionLabel] == p.Region {
+		return changed
+	}
+	node.Labels[VerifiedInstanceLabel] = m.InstanceID
+	node.Labels[VerifiedRegionLabel] = p.Region
+	return true
 }
 
 func (c *Controller) verifyRegisteredBootstrap(m *Machine) error {
