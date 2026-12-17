@@ -166,9 +166,11 @@ KFM delivers the config with the verified fingerprint, installs the pool
 labels and startup taint, and checks the Node's name, UID, private IP and
 placement. After the initial registration it detaches the ISO and waits for
 a different boot ID, Node Ready, the Pod CIDR, and configured infrastructure
-DaemonSets and CSI registration. It checks or sets `spec.providerID`,
-then clears the startup taint. Add routing, registry, network isolation and
-workload probes to cluster commissioning before enabling production growth.
+DaemonSets and CSI registration. Configure each required infrastructure
+DaemonSet to tolerate `kfm.zyno.io/worker-startup:NoSchedule`. KFM checks or
+sets `spec.providerID`, then clears the startup taint. Add routing, registry,
+network isolation and workload probes to cluster commissioning before
+enabling production growth.
 
 ## Connect Cluster Autoscaler
 
@@ -188,10 +190,15 @@ Start with `--scale-down-enabled=false`. After qualifying scale-up, set
 `--scale-down-utilization-threshold=0` for empty-worker reclamation,
 `--max-scale-down-parallelism=1`,
 `--cordon-node-before-terminating=true`, and
-`--daemonset-eviction-for-empty-nodes=false`. Keep occupied draining
-disabled until the relevant Pod disruption, termination, local data and
-storage paths pass staging tests. Treat CA's scale-down switch as the
-control for stopping eviction. `pauseRemoval` stops KFM from issuing
+`--daemonset-eviction-for-empty-nodes=false`. Set
+`--daemonset-eviction-for-occupied-nodes=false` before qualifying occupied
+drains. Keep the allowlisted infrastructure DaemonSets running on a node
+until Kubernetes unmounts and detaches its workload volumes. Cluster
+Autoscaler defaults to evicting DaemonSet Pods on occupied nodes, which
+can remove the CSI node plugin before the kubelet finishes unmounting.
+Keep occupied draining disabled until the relevant Pod disruption,
+termination, local data and storage paths pass staging tests. Treat CA's
+scale-down switch as the control for stopping eviction. `pauseRemoval` stops KFM from issuing
 provider deletions. `pauseGrowth` stops KFM from committing new requests or
 starting queued creates.
 
