@@ -93,7 +93,24 @@ func peerJobAccess(scheme *runtime.Scheme) (client.Client, console.PodLogReader,
 }
 
 func run(ctx context.Context) error {
-	authenticate, err := console.CloudflareAccess(ctx, os.Getenv("KFM_ACCESS_ISSUER"), os.Getenv("KFM_ACCESS_AUDIENCE"))
+	origin := os.Getenv("KFM_CONSOLE_ORIGIN")
+	issuer := os.Getenv("KFM_OIDC_ISSUER")
+	var native *console.OIDCLogin
+	var authenticate func(context.Context, string) (console.Identity, error)
+	var err error
+	if issuer != "" {
+		if os.Getenv("KFM_ACCESS_ISSUER") != "" || os.Getenv("KFM_ACCESS_AUDIENCE") != "" {
+			return fmt.Errorf("select either native OIDC or Cloudflare Access for the KFM console")
+		}
+		native, err = console.NewOIDCLogin(ctx, console.OIDCConfig{
+			Origin: origin, Issuer: issuer, ClientID: os.Getenv("KFM_OIDC_CLIENT_ID"),
+			ClientSecret:   os.Getenv("KFM_OIDC_CLIENT_SECRET"),
+			OperatorGroups: strings.Fields(os.Getenv("KFM_OIDC_OPERATOR_GROUPS")),
+			ViewerGroups:   strings.Fields(os.Getenv("KFM_OIDC_VIEWER_GROUPS")),
+		})
+	} else {
+		authenticate, err = console.CloudflareAccess(ctx, os.Getenv("KFM_ACCESS_ISSUER"), os.Getenv("KFM_ACCESS_AUDIENCE"))
+	}
 	if err != nil {
 		return err
 	}
@@ -140,8 +157,8 @@ func run(ctx context.Context) error {
 	api, err := console.New(console.Config{
 		OpenPodLogs: podLogReader(core), PeerJobKube: peerKube, OpenPeerJobLogs: peerLogs,
 		GrafanaURL: os.Getenv("KFM_GRAFANA_URL"), GrafanaLokiUID: os.Getenv("KFM_GRAFANA_LOKI_UID"),
-		Kube: kube, Authenticate: authenticate, Profiles: profiles,
-		Origin: os.Getenv("KFM_CONSOLE_ORIGIN"), Environment: os.Getenv("KFM_CONSOLE_ENVIRONMENT"),
+		Kube: kube, Authenticate: authenticate, OIDC: native, Profiles: profiles,
+		Origin: origin, Environment: os.Getenv("KFM_CONSOLE_ENVIRONMENT"),
 		ClusterID: os.Getenv("CLUSTER_ID"), ClusterRole: os.Getenv("CLUSTER_ROLE"),
 		SiteIDs: siteIDs, Readiness: readiness,
 	})

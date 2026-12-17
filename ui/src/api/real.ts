@@ -84,8 +84,7 @@ export const realTransport: ConsoleTransport = {
     },
 
     async signOut() {
-        // The live adapter answers 204 with Location set to the Cloudflare Access logout path. Only that exact
-        // relative path is followed, so a missing or different Location can never become an open redirect.
+        // A native session ends on the server. Cloudflare Access also requires a same-origin navigation.
         let location: string | null;
         try {
             const res = await DefaultApi.signOut({ throwOnError: true });
@@ -94,6 +93,7 @@ export const realTransport: ConsoleTransport = {
         } catch (err) {
             throw toApiError(err);
         }
+        if (location === null) return;
         if (location !== ACCESS_LOGOUT_PATH) throw malformed('sign-out');
         // A top-level navigation, not a fetch, so Cloudflare Access can expire the application session.
         window.location.assign(ACCESS_LOGOUT_PATH);

@@ -44,6 +44,6 @@ func verifyAccess(verify *oidc.IDTokenVerifier) func(context.Context, string) (I
 		if token.Subject == "" || claims.Type != "app" || !strings.Contains(claims.Email, "@") {
 			return Identity{}, fmt.Errorf("assertion is not a Cloudflare Access user identity")
 		}
-		return Identity{DisplayName: claims.Email, Role: operatorRole}, nil
+		return Identity{DisplayName: claims.Email, Role: operatorRole, subject: token.Subject}, nil
 	}
 }

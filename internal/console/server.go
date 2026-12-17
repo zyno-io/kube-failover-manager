@@ -36,6 +36,7 @@ const (
 type Identity struct {
 	DisplayName string `json:"displayName"`
 	Role        string `json:"role"`
+	subject     string
 }
 
 type Config struct {
@@ -46,6 +47,7 @@ type Config struct {
 	GrafanaLokiUID  string
 	Kube            client.Client
 	Authenticate    func(context.Context, string) (Identity, error)
+	OIDC            *OIDCLogin
 	Origin          string
 	ClusterID       string
 	ClusterRole     string
@@ -62,6 +64,7 @@ type Server struct {
 	grafana         *grafanaLogs
 	kube            client.Client
 	authenticate    func(context.Context, string) (Identity, error)
+	oidc            *OIDCLogin
 	origin          string
 	environment     string
 	coordinator     controller.FailoverServiceReconciler
@@ -77,7 +80,7 @@ func New(cfg Config) (*Server, error) {
 	if err != nil || origin.Scheme != httpsScheme || origin.Host == "" || cfg.Origin != "https://"+origin.Host {
 		return nil, fmt.Errorf("console requires a canonical HTTPS origin")
 	}
-	if cfg.Kube == nil || cfg.Authenticate == nil || cfg.ClusterID == "" || cfg.Environment == "" || len(cfg.Profiles) == 0 ||
+	if cfg.Kube == nil || (cfg.Authenticate == nil) == (cfg.OIDC == nil) || cfg.ClusterID == "" || cfg.Environment == "" || len(cfg.Profiles) == 0 ||
 		(cfg.ClusterRole != "primary" && cfg.ClusterRole != "failover") {
 		return nil, fmt.Errorf("console requires an authenticated coordinator and explicit profiles")
 	}
@@ -88,7 +91,7 @@ func New(cfg Config) (*Server, error) {
 	return &Server{
 		openPodLogs: cfg.OpenPodLogs, grafana: grafana,
 		peerJobKube: cfg.PeerJobKube, openPeerJobLogs: cfg.OpenPeerJobLogs,
-		kube: cfg.Kube, authenticate: cfg.Authenticate, origin: cfg.Origin, environment: cfg.Environment,
+		kube: cfg.Kube, authenticate: cfg.Authenticate, oidc: cfg.OIDC, origin: cfg.Origin, environment: cfg.Environment,
 		coordinator: controller.FailoverServiceReconciler{ClusterID: cfg.ClusterID, ClusterRole: cfg.ClusterRole},
 		profiles:    cfg.Profiles, siteIDs: cfg.SiteIDs, readiness: cfg.Readiness,
 		readinessCache: make(map[endpointCheckKey]endpointSample),
@@ -102,6 +105,9 @@ func (s *Server) Handler(static http.Handler) http.Handler {
 	oneOperation := operations + "/{operationId}"
 	mux.HandleFunc("GET "+apiRoot+"/session", s.secure(s.session))
 	mux.HandleFunc("GET "+apiRoot+"/session/login", s.login)
+	if s.oidc != nil {
+		mux.HandleFunc("GET "+oidcCallbackPath, s.oidc.callback)
+	}
 	mux.HandleFunc("POST "+apiRoot+"/session/logout", s.secure(s.logout))
 	mux.HandleFunc("GET "+apiRoot+"/services", s.secure(s.listServices))
 	mux.HandleFunc("GET "+base, s.secure(s.getService))
@@ -117,14 +123,20 @@ func (s *Server) Handler(static http.Handler) http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.HandleFunc("/", s.secure(func(w http.ResponseWriter, r *http.Request, _ Identity) {
+	content := func(w http.ResponseWriter, r *http.Request, _ Identity) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
 		static.ServeHTTP(w, r)
-	}))
+	}
+	if s.oidc != nil {
+		// The SPA renders the sign-in screen; all API reads remain authenticated.
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { content(w, r, Identity{}) })
+	} else {
+		mux.HandleFunc("/", s.secure(content))
+	}
 	return mux
 }
 
@@ -134,12 +146,19 @@ func (s *Server) secure(next endpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		identity, err := s.authenticate(r.Context(), r.Header.Get("Cf-Access-Jwt-Assertion"))
+		var identity Identity
+		var err error
+		if s.oidc != nil {
+			identity, err = s.oidc.authenticate(r)
+		} else {
+			identity, err = s.authenticate(r.Context(), r.Header.Get("Cf-Access-Jwt-Assertion"))
+		}
 		if err != nil {
-			problem(w, http.StatusUnauthorized, "session-expired", "Cloudflare Access sign-in required")
+			problem(w, http.StatusUnauthorized, "session-expired", "Console sign-in required")
 			return
 		}
-		if r.Method == http.MethodPost && (r.Header.Get("Origin") != s.origin || identity.Role != operatorRole) {
+		logout := s.oidc != nil && r.URL.Path == apiRoot+"/session/logout"
+		if r.Method == http.MethodPost && (r.Header.Get("Origin") != s.origin || (!logout && identity.Role != operatorRole)) {
 			problem(w, http.StatusForbidden, "forbidden", "Operator access and the console origin are required")
 			return
 		}
@@ -187,10 +206,18 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	if s.oidc != nil {
+		s.oidc.login(w, r, path)
+		return
+	}
 	http.Redirect(w, r, path, http.StatusSeeOther)
 }
 
-func (*Server) logout(w http.ResponseWriter, _ *http.Request, _ Identity) {
+func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ Identity) {
+	if s.oidc != nil {
+		s.oidc.logout(w, r)
+		return
+	}
 	w.Header().Set("Location", "/cdn-cgi/access/logout")
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -358,7 +385,7 @@ func (s *Server) patch(w http.ResponseWriter, r *http.Request, fs *failover.Fail
 	return err == nil
 }
 
-func (s *Server) submitOperation(w http.ResponseWriter, r *http.Request, _ Identity) {
+func (s *Server) submitOperation(w http.ResponseWriter, r *http.Request, identity Identity) {
 	var request struct {
 		ID     string `json:"requestId"`
 		Mode   string `json:"mode"`
@@ -413,6 +440,8 @@ func (s *Server) submitOperation(w http.ResponseWriter, r *http.Request, _ Ident
 		unavailable(w, errors.New("coordinator did not persist the console request ID"))
 		return
 	}
+	slog.Info("KFM console operation submitted", "actor", identity.DisplayName, "subject", identity.subject,
+		"profile", client.ObjectKeyFromObject(fs).String(), "operation", request.ID, "mode", request.Mode, "target", request.Target)
 	w.Header().Set("Location", r.URL.Path+"/"+request.ID)
 	write(w, http.StatusAccepted, liveOperation(fs, now))
 }
@@ -428,7 +457,7 @@ func awaitingRecoveryApproval(fs *failover.FailoverService, op *operation) *fail
 	return transition.Operation
 }
 
-func (s *Server) approveRecovery(w http.ResponseWriter, r *http.Request, _ Identity) {
+func (s *Server) approveRecovery(w http.ResponseWriter, r *http.Request, identity Identity) {
 	var request struct {
 		PointID string `json:"recoveryPointId"`
 	}
@@ -478,6 +507,8 @@ func (s *Server) approveRecovery(w http.ResponseWriter, r *http.Request, _ Ident
 		return
 	}
 	if checkRevision(w, r, fs) && s.patch(w, r, fs, "emergencyApproval", approval) {
+		slog.Info("KFM console recovery approved", "actor", identity.DisplayName, "subject", identity.subject,
+			"profile", client.ObjectKeyFromObject(fs).String(), "operation", id, "recoveryPoint", point.ID)
 		write(w, http.StatusAccepted, liveOperation(fs, time.Now().UTC()))
 	}
 }

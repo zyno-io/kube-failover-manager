@@ -1,12 +1,9 @@
 # KFM console UI
 
 A Vue 3, TypeScript, and Vite console for Kube Failover Manager. The deployment model serves the compiled SPA and the
-versioned `/api/v1` API from the same HTTPS origin. The live deployment sits behind Cloudflare Access. The tunnel forwards a signed Cloudflare Access assertion with each
-request, and the live adapter validates it server-side; the browser holds no token and the UI never reads the assertion.
-Sign-out calls `POST /api/v1/session/logout`, which answers `204` with `Location: /cdn-cgi/access/logout`. The console then
-navigates the top-level window to exactly that relative path so Cloudflare Access expires the application session. Any
-other or missing `Location` is rejected as a malformed response and no navigation happens.
-The supported way to run the console locally is demo mode (`npm run dev:demo`).
+versioned `/api/v1` API from the same HTTPS origin. The console supports Cloudflare Access assertions and native OIDC sessions.
+Sign-out uses `POST /api/v1/session/logout`. Native OIDC revokes the local session immediately.
+Cloudflare Access also returns the same-origin `/cdn-cgi/access/logout` location for the browser to follow.
 
 The KFM OpenAPI contract generates the TypeScript client through `@zyno-io/openapi-client-codegen`.
 `typecheck`, `build`, and `test` regenerate the client first.
@@ -82,3 +79,19 @@ separately; only the demo transport implements it here.
 
 The design tokens, base primitives, theme handling and top-bar layout are adapted from Thinpost, Copyright (c) 2026 Signal24 LLC
 dba Zyno Consulting, used under the MIT License. See [`THINPOST-LICENSE`](THINPOST-LICENSE). Ported files carry a header saying so.
+
+
+### Native OIDC deployment
+
+Set `KFM_CONSOLE_ORIGIN` to the private HTTPS origin. Register
+`<origin>/api/v1/session/callback` as the provider's web redirect URI. Configure
+`KFM_OIDC_ISSUER`, `KFM_OIDC_CLIENT_ID`, and `KFM_OIDC_CLIENT_SECRET`, and supply
+space-separated group IDs in `KFM_OIDC_OPERATOR_GROUPS` and/or
+`KFM_OIDC_VIEWER_GROUPS`. The provider must put the user's group IDs in the
+verified ID token. Unmapped users are denied. Operators can submit changes and
+view runbook YAML. Viewers can inspect service state and operation history.
+
+Use one console replica for native OIDC. Sessions are held in process memory
+for up to one hour or until the ID token expires. A restart signs users out.
+Terminate HTTPS at a trusted ingress. Endpoint access and operator permissions
+remain separate from the controller's Kubernetes RBAC.
