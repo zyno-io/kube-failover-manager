@@ -104,8 +104,10 @@ instance user data or a reusable image.
 Set `disablePublicIPv4: true` on every pool using this mode. Give each
 worker one VPC attachment on `eth1`. Pin the controller to the permanent
 node whose private VPC address is reachable from those worker subnets.
-The chart maps a UDP host port on that address to the userspace WireGuard
-listener. Use a CNI with UDP host-port support and allow that mapping in
+The chart exposes the userspace WireGuard listener through a UDP NodePort on
+the endpoint node. The Service uses a local traffic policy and the pod can
+run in a restricted namespace. Enable UDP NodePort support in the cluster,
+select an available port in the API server's NodePort range, and allow it in
 the workload's namespace policy. Choose a port outside the NodePort range.
 
 ```yaml
@@ -115,7 +117,7 @@ workerAutoscaler:
   wireGuardEnrollment:
     enabled: true
     hostIP: 10.70.20.4
-    port: 51871
+    port: 31871
     tunnelSubnet: 10.70.21.0/30
     seedSecret: edge-worker-enrollment
 ```

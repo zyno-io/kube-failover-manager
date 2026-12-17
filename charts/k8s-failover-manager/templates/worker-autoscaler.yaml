@@ -139,8 +139,6 @@ spec:
             - name: enrollment
               protocol: UDP
               containerPort: {{ $wireGuard.port }}
-              hostPort: {{ $wireGuard.port }}
-              hostIP: {{ $wireGuard.hostIP | quote }}
             {{- end }}
           readinessProbe:
             tcpSocket:
@@ -202,4 +200,22 @@ spec:
     - name: grpc
       port: 9443
       targetPort: grpc
+{{- if $wireGuard.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "%s-enrollment" (include "k8s-failover-manager.fullname" .) }}
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+    - name: enrollment
+      protocol: UDP
+      port: {{ $wireGuard.port }}
+      targetPort: enrollment
+      nodePort: {{ $wireGuard.port }}
+{{- end }}
 {{- end }}

@@ -91,7 +91,8 @@ workerAutoscaler:
   wireGuardEnrollment:
     enabled: false
     hostIP: ""
-    port: 51871
+    # UDP NodePort on the permanent VPC endpoint.
+    port: 31871
     tunnelSubnet: ""
     seedSecret: ""
   resources:
