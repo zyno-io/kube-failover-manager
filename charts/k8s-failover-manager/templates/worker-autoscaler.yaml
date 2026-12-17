@@ -1,0 +1,239 @@
+{{- if .Values.workerAutoscaler.enabled }}
+{{- $values := .Values.workerAutoscaler }}
+{{- if empty $values.nodeSelector }}
+{{- fail "workerAutoscaler.nodeSelector must select permanent management nodes" }}
+{{- end }}
+{{- $name := printf "%s-worker-autoscaler" (include "k8s-failover-manager.fullname" .) }}
+{{- $wireGuard := $values.wireGuardEnrollment }}
+{{- $slack := $values.slack }}
+{{- if and $wireGuard.enabled (not (index $values.nodeSelector "kubernetes.io/hostname")) }}
+{{- fail "WireGuard enrollment requires workerAutoscaler.nodeSelector.kubernetes.io/hostname to select the endpoint node" }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ required "workerAutoscaler.inventoryConfigMap is required" $values.inventoryConfigMap | quote }}]
+    verbs: ["update"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch", "update"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}-{{ .Release.Namespace }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "update", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: ["apps"]
+    resources: ["daemonsets"]
+    verbs: ["get"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["csinodes"]
+    verbs: ["get"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattachments"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-{{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}-{{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  replicas: 1
+  {{- if $wireGuard.enabled }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+    spec:
+      serviceAccountName: {{ $name }}
+      nodeSelector:
+        {{- toYaml $values.nodeSelector | nindent 8 }}
+      {{- with $values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker-autoscaler
+          image: {{ required "workerAutoscaler.image is required" $values.image | quote }}
+          args:
+            - --inventory={{ $values.inventoryConfigMap }}
+            - --client-identity={{ required "workerAutoscaler.clientIdentity is required" $values.clientIdentity }}
+            {{- if $slack.enabled }}
+            - {{ printf "--slack-channel=%s" (required "workerAutoscaler.slack.channelId is required" (trim $slack.channelId)) | quote }}
+            {{- end }}
+            {{- if $wireGuard.enabled }}
+            - {{ printf "--wireguard-endpoint=%s:%v" (required "WireGuard enrollment hostIP is required" $wireGuard.hostIP) $wireGuard.port | quote }}
+            - {{ printf "--wireguard-subnet=%s" (required "WireGuard enrollment tunnelSubnet is required" $wireGuard.tunnelSubnet) | quote }}
+            - --wireguard-key-file=/etc/kfm-wireguard/seed
+            {{- end }}
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $values.resources | nindent 12 }}
+          ports:
+            - name: grpc
+              containerPort: 9443
+            {{- if $wireGuard.enabled }}
+            - name: enrollment
+              protocol: UDP
+              containerPort: {{ $wireGuard.port }}
+            {{- end }}
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+          volumeMounts:
+            - name: pools
+              mountPath: /etc/kfm-workers
+              readOnly: true
+            - name: tls
+              mountPath: /etc/kfm-workers-tls
+              readOnly: true
+            - name: token
+              mountPath: /etc/kfm-vultr
+              readOnly: true
+            - name: worker-configs
+              mountPath: /etc/kfm-worker-configs
+              readOnly: true
+            - name: runtime
+              mountPath: /run/kfm-workers
+            {{- if $slack.enabled }}
+            - name: slack-token
+              mountPath: /etc/kfm-slack
+              readOnly: true
+            {{- end }}
+            {{- if $wireGuard.enabled }}
+            - name: wireguard
+              mountPath: /etc/kfm-wireguard
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: pools
+          configMap:
+            name: {{ required "workerAutoscaler.poolsConfigMap is required" $values.poolsConfigMap }}
+        - name: tls
+          secret:
+            secretName: {{ required "workerAutoscaler.tlsSecret is required" $values.tlsSecret }}
+        - name: token
+          secret:
+            secretName: {{ required "workerAutoscaler.vultrTokenSecret is required" $values.vultrTokenSecret }}
+        - name: worker-configs
+          secret:
+            secretName: {{ required "workerAutoscaler.workerConfigsSecret is required" $values.workerConfigsSecret }}
+        - name: runtime
+          emptyDir:
+            medium: Memory
+            sizeLimit: 10Mi
+        {{- if $slack.enabled }}
+        - name: slack-token
+          secret:
+            secretName: {{ required "workerAutoscaler.slack.tokenSecret is required" (trim $slack.tokenSecret) | quote }}
+            optional: true
+            items:
+              - key: token
+                path: token
+        {{- end }}
+        {{- if $wireGuard.enabled }}
+        - name: wireguard
+          secret:
+            secretName: {{ required "WireGuard enrollment seedSecret is required" $wireGuard.seedSecret | quote }}
+            items:
+              - key: seed
+                path: seed
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+    - name: grpc
+      port: 9443
+      targetPort: grpc
+{{- if $wireGuard.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "%s-enrollment" (include "k8s-failover-manager.fullname" .) }}
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+    - name: enrollment
+      protocol: UDP
+      port: {{ $wireGuard.port }}
+      targetPort: enrollment
+      nodePort: {{ $wireGuard.port }}
+{{- end }}
+{{- end }}

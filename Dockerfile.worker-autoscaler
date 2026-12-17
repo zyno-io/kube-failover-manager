@@ -1,0 +1,24 @@
+FROM --platform=$BUILDPLATFORM golang:1.26 AS builder
+ARG TARGETOS
+ARG TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} GOTOOLCHAIN=local \
+    go build -trimpath -o /worker-autoscaler ./cmd/worker-autoscaler
+RUN set -eu; \
+    case "$TARGETARCH" in \
+        amd64) sha=ff432b68986709e6b69c563a08a2ced4232d5196b0dccd6d2e783e9d714d7d7d ;; \
+        arm64) sha=dfd3aa33c3159810e216fc39afb685d4d120c8f2728e017d8c7f7635d3139382 ;; \
+        *) exit 1 ;; \
+    esac; \
+    curl --fail --silent --show-error --location \
+        "https://github.com/siderolabs/talos/releases/download/v1.14.5/talosctl-linux-$TARGETARCH" -o /talosctl; \
+    printf '%s  /talosctl\n' "$sha" | sha256sum --check; \
+    chmod 0755 /talosctl
+
+FROM gcr.io/distroless/static:nonroot
+COPY --from=builder /worker-autoscaler /talosctl /
+USER 65532:65532
+ENTRYPOINT ["/worker-autoscaler"]
