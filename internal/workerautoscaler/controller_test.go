@@ -75,7 +75,7 @@ func newFixture(t *testing.T) (*Controller, *fakeProvider, *fake.Clientset) {
 	provider := &fakeProvider{}
 	store := ConfigMapStore{Client: client.CoreV1().ConfigMaps("infra"), Name: "inventory"}
 	controller, err := New(Config{ClusterID: "atl-edge", MaxWorkers: 3, MaxBooting: 1, Pools: []Pool{pool}},
-		store, client, map[string]Provider{"vultr": provider}, nil)
+		store, client, map[string]Provider{"vultr": provider}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestAmbiguousCreateResumesByLookupAndCountsAgainstBudget(t *testing.T) {
 	if err := c.increase(ctx, pool, 3); !errors.Is(err, errLimit) {
 		t.Fatalf("missing capacity limit: %v", err)
 	}
-	restarted, err := New(c.config, c.store, c.kube, c.providers, nil)
+	restarted, err := New(c.config, c.store, c.kube, c.providers, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestRejectedCreateRetriesAfterRestartAndDelay(t *testing.T) {
 	if rejected.Phase != queued || rejected.Reason != createRejectedReason {
 		t.Fatalf("expected a queued request after rejection, got %+v", rejected)
 	}
-	restarted, err := New(c.config, c.store, c.kube, c.providers, nil)
+	restarted, err := New(c.config, c.store, c.kube, c.providers, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,6 +252,8 @@ func TestRejectedCreateRetriesAfterRestartAndDelay(t *testing.T) {
 
 func TestDiskBootAndProviderIDBeforeRemovingStartupTaint(t *testing.T) {
 	c, provider, client := newFixture(t)
+	events := make(chan ScaleEvent, 2)
+	c.events = events
 	ctx := t.Context()
 	p := testPool()
 	const instanceID = "eaedb42b-51dc-4ecb-a0c1-e68aad162c8f"
@@ -319,7 +321,7 @@ func TestDiskBootAndProviderIDBeforeRemovingStartupTaint(t *testing.T) {
 	if err := c.reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := current(t, c); got.Phase != booting {
+	if got := current(t, c); got.Phase != booting || len(events) != 0 {
 		t.Fatalf("worker admitted before CSI registration: %+v", got)
 	}
 	if _, err := client.StorageV1().CSINodes().Create(ctx, &storagev1.CSINode{
@@ -343,10 +345,13 @@ func TestDiskBootAndProviderIDBeforeRemovingStartupTaint(t *testing.T) {
 	if current(t, c).Phase != ready || node.Spec.ProviderID != "vultr://"+instanceID || hasStartupTaint(node) {
 		t.Fatalf("worker failed admission: %+v", node.Spec)
 	}
+	assertSingleScaleEvent(t, events, ScaleEvent{Cluster: c.config.ClusterID, Pool: p.ID, Worker: m.Name, Direction: "up"})
 }
 
 func TestDeleteWaitsForPodsAndBothStorageAuthorities(t *testing.T) {
 	c, provider, client := newFixture(t)
+	events := make(chan ScaleEvent, 2)
+	c.events = events
 	ctx := t.Context()
 	p := testPool()
 	if err := c.increase(ctx, p.ID, 1); err != nil {
@@ -426,13 +431,58 @@ func TestDeleteWaitsForPodsAndBothStorageAuthorities(t *testing.T) {
 	if _, err := client.CoreV1().Nodes().Get(ctx, m.Name, metav1.GetOptions{}); err != nil {
 		t.Fatal("Node removed before provider absence:", err)
 	}
+	if len(events) != 0 {
+		t.Fatal("reported scale-down before provider confirmed absence")
+	}
 	provider.instance = nil
+	conflict := true
+	client.PrependReactor("update", "configmaps", func(kubetesting.Action) (bool, runtime.Object, error) {
+		if !conflict {
+			return false, nil, nil
+		}
+		conflict = false
+		return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "configmaps"}, "inventory", errors.New("stale version"))
+	})
+	if err := c.reconcile(ctx); !apierrors.IsConflict(err) || len(events) != 0 {
+		t.Fatalf("reported scale-down before inventory commit: %v", err)
+	}
 	if err := c.reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
 	final, _, err := c.state(ctx)
 	if err != nil || len(final.Machines) != 0 {
 		t.Fatalf("deletion did not finish: %+v %v", final, err)
+	}
+	assertSingleScaleEvent(t, events, ScaleEvent{Cluster: c.config.ClusterID, Pool: p.ID, Worker: m.Name, Direction: "down"})
+}
+
+func assertSingleScaleEvent(t *testing.T, events <-chan ScaleEvent, want ScaleEvent) {
+	t.Helper()
+	select {
+	case got := <-events:
+		if got != want || len(events) != 0 {
+			t.Fatalf("expected exactly one scale event %+v, got %+v with %d more", want, got, len(events))
+		}
+	default:
+		t.Fatalf("missing scale event %+v", want)
+	}
+}
+
+func TestScaleEventDoesNotWaitForQueueSpace(t *testing.T) {
+	c, _, _ := newFixture(t)
+	events := make(chan ScaleEvent, 1)
+	c.events = events
+	events <- ScaleEvent{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.emitScaleEvent(Machine{Name: "test-worker"}, "up")
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		<-events
+		t.Fatal("full notification queue blocked reconciliation")
 	}
 }
 

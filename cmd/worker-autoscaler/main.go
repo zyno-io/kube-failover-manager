@@ -31,6 +31,7 @@ import (
 type options struct {
 	config, inventory, namespace, address, tlsDir, caIdentity, tokenFile, workerConfigs, runtimeDir, talosctl string
 	wireGuardEndpoint, wireGuardSubnet, wireGuardKeyFile                                                      string
+	slackChannel, slackTokenFile                                                                              string
 }
 
 func main() {
@@ -48,6 +49,8 @@ func main() {
 	flag.StringVar(&o.wireGuardEndpoint, "wireguard-endpoint", "", "private VPC IPv4:UDP port for WireGuard enrollment")
 	flag.StringVar(&o.wireGuardSubnet, "wireguard-subnet", "", "dedicated IPv4 /30 for the enrollment tunnel")
 	flag.StringVar(&o.wireGuardKeyFile, "wireguard-key-file", "", "raw 32-byte WireGuard enrollment seed file")
+	flag.StringVar(&o.slackChannel, "slack-channel", "", "Slack channel ID for completed worker scale events")
+	flag.StringVar(&o.slackTokenFile, "slack-token-file", "/etc/kfm-slack/token", "Slack bot token file")
 	flag.Parse()
 	ctrl.SetLogger(zap.New())
 	if err := run(ctrl.SetupSignalHandler(), o); err != nil {
@@ -98,15 +101,23 @@ func run(ctx context.Context, o options) error {
 	if err != nil {
 		return err
 	}
-	controller, err := worker.New(config, worker.ConfigMapStore{Client: configMaps, Name: o.inventory}, client,
-		map[string]worker.Provider{"vultr": provider}, enrollment)
-	if err != nil {
-		return err
-	}
 	mgr, err := ctrl.NewManager(restConfig, manager.Options{
 		LeaderElection: true, LeaderElectionID: config.ClusterID + "-kfm-workers", LeaderElectionNamespace: o.namespace,
 		Metrics: metricsserver.Options{BindAddress: "0"},
 	})
+	if err != nil {
+		return err
+	}
+	var events chan<- worker.ScaleEvent
+	if channel := strings.TrimSpace(o.slackChannel); channel != "" {
+		slack := newSlackNotifier(channel, o.slackTokenFile)
+		events = slack.events
+		if err := mgr.Add(slack); err != nil {
+			return err
+		}
+	}
+	controller, err := worker.New(config, worker.ConfigMapStore{Client: configMaps, Name: o.inventory}, client,
+		map[string]worker.Provider{"vultr": provider}, enrollment, events)
 	if err != nil {
 		return err
 	}

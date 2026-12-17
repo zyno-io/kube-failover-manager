@@ -229,3 +229,37 @@ volume attachments. A late registration or uncertain provider create
 requires operator reconciliation before releasing the reservation. A lost gRPC increase response has
 no request identifier in CA's protocol. Use CA's fresh target size on the
 next scheduling loop and keep pool and site budgets explicit.
+
+## Scale notifications
+
+The worker autoscaler logs `Worker scaling completed` with the cluster,
+pool, worker name, and direction. Scale-up is recorded after a worker
+is admitted and its Ready inventory state is saved. Scale-down is recorded
+after the provider confirms instance removal, Kubernetes accepts Node
+deletion, and KFM removes the worker from inventory.
+
+For one Slack message per completed worker change, invite a bot with
+`chat:write` to the destination channel. Store its token under the `token`
+key in an existing Secret in the worker autoscaler's namespace. Configure
+the channel ID and Secret name in the Helm values.
+
+```yaml
+workerAutoscaler:
+  slack:
+    enabled: true
+    channelId: C0123456789
+    tokenSecret: kfm-worker-slack
+```
+
+The controller reads the mounted token for each post. A separate sender
+uses a bounded in-memory queue and five-second HTTP timeout. Delivery
+is best effort, so Slack failures, restarts, or queue overflow can lose a
+message. See controller logs for the lifecycle event and delivery errors.
+The sender observes Slack's rate-limit delay before sending the next message.
+
+For grouped Grafana notifications, use the lifecycle logs when they are
+collected in Loki. The Cluster Autoscaler counters
+`cluster_autoscaler_scaled_up_nodes_total` and
+`cluster_autoscaler_scaled_down_nodes_total` measure aggregate activity when
+scraped. Grafana can route alerts to a Slack contact point.
+[Grafana Slack contact point](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/integrations/configure-slack/)

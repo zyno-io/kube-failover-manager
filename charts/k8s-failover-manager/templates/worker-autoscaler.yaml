@@ -5,6 +5,7 @@
 {{- end }}
 {{- $name := printf "%s-worker-autoscaler" (include "k8s-failover-manager.fullname" .) }}
 {{- $wireGuard := $values.wireGuardEnrollment }}
+{{- $slack := $values.slack }}
 {{- if and $wireGuard.enabled (not (index $values.nodeSelector "kubernetes.io/hostname")) }}
 {{- fail "WireGuard enrollment requires workerAutoscaler.nodeSelector.kubernetes.io/hostname to select the endpoint node" }}
 {{- end }}
@@ -115,6 +116,9 @@ spec:
           args:
             - --inventory={{ $values.inventoryConfigMap }}
             - --client-identity={{ required "workerAutoscaler.clientIdentity is required" $values.clientIdentity }}
+            {{- if $slack.enabled }}
+            - {{ printf "--slack-channel=%s" (required "workerAutoscaler.slack.channelId is required" (trim $slack.channelId)) | quote }}
+            {{- end }}
             {{- if $wireGuard.enabled }}
             - {{ printf "--wireguard-endpoint=%s:%v" (required "WireGuard enrollment hostIP is required" $wireGuard.hostIP) $wireGuard.port | quote }}
             - {{ printf "--wireguard-subnet=%s" (required "WireGuard enrollment tunnelSubnet is required" $wireGuard.tunnelSubnet) | quote }}
@@ -158,6 +162,11 @@ spec:
               readOnly: true
             - name: runtime
               mountPath: /run/kfm-workers
+            {{- if $slack.enabled }}
+            - name: slack-token
+              mountPath: /etc/kfm-slack
+              readOnly: true
+            {{- end }}
             {{- if $wireGuard.enabled }}
             - name: wireguard
               mountPath: /etc/kfm-wireguard
@@ -180,6 +189,15 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 10Mi
+        {{- if $slack.enabled }}
+        - name: slack-token
+          secret:
+            secretName: {{ required "workerAutoscaler.slack.tokenSecret is required" (trim $slack.tokenSecret) | quote }}
+            optional: true
+            items:
+              - key: token
+                path: token
+        {{- end }}
         {{- if $wireGuard.enabled }}
         - name: wireguard
           secret:

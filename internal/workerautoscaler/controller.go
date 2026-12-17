@@ -33,9 +33,17 @@ type Controller struct {
 	kube       kubernetes.Interface
 	providers  map[string]Provider
 	enrollment Enrollment
+	events     chan<- ScaleEvent
 }
 
-func New(config Config, store Store, kube kubernetes.Interface, providers map[string]Provider, enrollment Enrollment) (*Controller, error) {
+// ScaleEvent describes a completed elastic worker change.
+type ScaleEvent struct {
+	Cluster, Pool, Worker, Direction string
+}
+
+func New(config Config, store Store, kube kubernetes.Interface, providers map[string]Provider, enrollment Enrollment,
+	events chan<- ScaleEvent,
+) (*Controller, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
@@ -44,7 +52,7 @@ func New(config Config, store Store, kube kubernetes.Interface, providers map[st
 			return nil, fmt.Errorf("provider %q is not installed", pool.Provider)
 		}
 	}
-	return &Controller{config: config, store: store, kube: kube, providers: providers, enrollment: enrollment}, nil
+	return &Controller{config: config, store: store, kube: kube, providers: providers, enrollment: enrollment, events: events}, nil
 }
 
 func (c *Controller) pool(id string) (Pool, error) {
@@ -274,15 +282,40 @@ func (c *Controller) reconcile(ctx context.Context) error {
 			m.Reason = "ReconciliationBlocked"
 			slog.Warn("Worker blocked", "machine", m.Name, "pool", pool.ID, "phase", m.Phase, "error", err)
 		}
-		if remove {
-			state.Machines = slices.Delete(state.Machines, index, index+1)
-			return c.store.Save(ctx, state, version)
-		}
-		if previous != *m {
-			return c.store.Save(ctx, state, version)
+		if remove || previous != *m {
+			return c.saveWorkerResult(ctx, state, version, index, previous.Phase, remove)
 		}
 	}
 	return nil
+}
+
+func (c *Controller) saveWorkerResult(ctx context.Context, state State, version string, index int, previous phase, remove bool) error {
+	machine := state.Machines[index]
+	if remove {
+		state.Machines = slices.Delete(state.Machines, index, index+1)
+	}
+	if err := c.store.Save(ctx, state, version); err != nil {
+		return err
+	}
+	switch {
+	case remove && previous == deleting:
+		c.emitScaleEvent(machine, "down")
+	case !remove && previous == admitting && machine.Phase == ready:
+		c.emitScaleEvent(machine, "up")
+	}
+	return nil
+}
+
+func (c *Controller) emitScaleEvent(m Machine, direction string) {
+	event := ScaleEvent{Cluster: c.config.ClusterID, Pool: m.Pool, Worker: m.Name, Direction: direction}
+	slog.Info("Worker scaling completed", "cluster", event.Cluster, "pool", event.Pool, "worker", event.Worker, "direction", event.Direction)
+	if c.events != nil {
+		select {
+		case c.events <- event:
+		default:
+			slog.Warn("Worker scale notification queue full", "worker", event.Worker, "direction", event.Direction)
+		}
+	}
 }
 
 func (c *Controller) createWorker(ctx context.Context, pool Pool, provider Provider, state State, version string, m *Machine) error {

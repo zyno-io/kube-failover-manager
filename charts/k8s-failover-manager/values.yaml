@@ -88,6 +88,10 @@ workerAutoscaler:
   clientIdentity: ""
   nodeSelector: {}
   tolerations: []
+  slack:
+    enabled: false
+    channelId: ""
+    tokenSecret: ""
   wireGuardEnrollment:
     enabled: false
     hostIP: ""
