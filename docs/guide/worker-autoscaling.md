@@ -108,7 +108,7 @@ The chart exposes the userspace WireGuard listener through a UDP NodePort on
 the endpoint node. The Service uses a local traffic policy and the pod can
 run in a restricted namespace. Enable UDP NodePort support in the cluster,
 select an available port in the API server's NodePort range, and allow it in
-the workload's namespace policy. Choose a port outside the NodePort range.
+the workload's namespace policy.
 
 ```yaml
 workerAutoscaler:
