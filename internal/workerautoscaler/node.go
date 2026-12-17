@@ -18,25 +18,23 @@ func (c *Controller) enroll(ctx context.Context, p Pool, provider Provider, m *M
 	nodes := c.kube.CoreV1().Nodes()
 	node, err := nodes.Get(ctx, m.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) && m.Phase == booting && m.NodeUID == "" {
-		if time.Since(m.Since) > p.timeout() {
-			m.Reason = "BootTimedOut"
-			return nil
-		}
-		if m.ConfigApplied {
-			m.Reason = "WaitingForNodeRegistration"
-			return nil
-		}
-		if err := c.enrollment.Apply(ctx, p, *m, instance); err != nil {
-			return err
-		}
-		m.ConfigApplied, m.Reason = true, "WaitingForNodeRegistration"
-		return nil
+		return c.applyWorkerConfig(ctx, p, m, instance)
 	}
 	if err != nil {
 		return err
 	}
 	if err := validateWorkerNode(node, p, *m, instance.Address); err != nil {
 		return err
+	}
+	if err := c.verifyRegisteredBootstrap(m); err != nil {
+		return err
+	}
+	if m.bootstrapPending() {
+		if err := c.revokeBootstrap(ctx, p, m); err != nil {
+			return err
+		}
+		m.ConfigApplied = true
+		return nil
 	}
 	if m.Phase == booting {
 		if !hasStartupTaint(node) {
@@ -94,6 +92,56 @@ func (c *Controller) enroll(ctx context.Context, p Pool, provider Provider, m *M
 		}
 	}
 	m.Phase, m.Since, m.Reason = ready, time.Now(), ""
+	return nil
+}
+
+func (c *Controller) verifyRegisteredBootstrap(m *Machine) error {
+	_, usingBootstrap := c.enrollment.(BootstrapEnrollment)
+	if m.Phase == booting && !m.ConfigApplied && (usingBootstrap || m.Bootstrap.UserDataHash != "") &&
+		m.Bootstrap.Fingerprint == "" {
+		return fmt.Errorf("worker registered without a verified bootstrap enrollment")
+	}
+	return nil
+}
+
+func (c *Controller) applyWorkerConfig(ctx context.Context, p Pool, m *Machine, instance Instance) error {
+	switch {
+	case time.Since(m.Since) > p.timeout():
+		m.Reason = "BootTimedOut"
+		return nil
+	case m.ConfigApplied:
+		m.Reason = "WaitingForNodeRegistration"
+		return nil
+	case m.Bootstrap.Revoked:
+		m.Reason = "BootstrapExpired"
+		return nil
+	}
+	if bootstrap, ok := c.enrollment.(BootstrapEnrollment); ok {
+		prepared, err := bootstrap.Prepare(ctx, p, m, instance)
+		if err != nil || !prepared {
+			return err
+		}
+	} else if m.bootstrapPending() {
+		return fmt.Errorf("the pending worker requires its configured bootstrap enrollment method")
+	}
+	if err := c.enrollment.Apply(ctx, p, *m, instance); err != nil {
+		return err
+	}
+	m.ConfigApplied, m.Reason = true, "WaitingForNodeRegistration"
+	return nil
+}
+
+func (c *Controller) revokeBootstrap(ctx context.Context, p Pool, m *Machine) error {
+	bootstrap, ok := c.enrollment.(BootstrapEnrollment)
+	if !ok {
+		return fmt.Errorf("the pending worker requires its configured bootstrap enrollment method")
+	}
+	if err := bootstrap.Revoke(ctx, p, *m); err != nil {
+		return err
+	}
+	m.Bootstrap.Revoked = true
+	m.Bootstrap.Fingerprint = ""
+	m.Reason = "BootstrapRevoked"
 	return nil
 }
 

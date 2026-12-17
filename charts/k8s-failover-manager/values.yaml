@@ -88,6 +88,12 @@ workerAutoscaler:
   clientIdentity: ""
   nodeSelector: {}
   tolerations: []
+  wireGuardEnrollment:
+    enabled: false
+    hostIP: ""
+    port: 51871
+    tunnelSubnet: ""
+    seedSecret: ""
   resources:
     requests:
       cpu: 100m

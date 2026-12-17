@@ -4,6 +4,10 @@
 {{- fail "workerAutoscaler.nodeSelector must select permanent management nodes" }}
 {{- end }}
 {{- $name := printf "%s-worker-autoscaler" (include "k8s-failover-manager.fullname" .) }}
+{{- $wireGuard := $values.wireGuardEnrollment }}
+{{- if and $wireGuard.enabled (not (index $values.nodeSelector "kubernetes.io/hostname")) }}
+{{- fail "WireGuard enrollment requires workerAutoscaler.nodeSelector.kubernetes.io/hostname to select the endpoint node" }}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -81,6 +85,10 @@ metadata:
   name: {{ $name }}
 spec:
   replicas: 1
+  {{- if $wireGuard.enabled }}
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ $name }}
@@ -107,6 +115,11 @@ spec:
           args:
             - --inventory={{ $values.inventoryConfigMap }}
             - --client-identity={{ required "workerAutoscaler.clientIdentity is required" $values.clientIdentity }}
+            {{- if $wireGuard.enabled }}
+            - {{ printf "--wireguard-endpoint=%s:%v" (required "WireGuard enrollment hostIP is required" $wireGuard.hostIP) $wireGuard.port | quote }}
+            - {{ printf "--wireguard-subnet=%s" (required "WireGuard enrollment tunnelSubnet is required" $wireGuard.tunnelSubnet) | quote }}
+            - --wireguard-key-file=/etc/kfm-wireguard/seed
+            {{- end }}
           env:
             - name: POD_NAMESPACE
               valueFrom:
@@ -122,6 +135,13 @@ spec:
           ports:
             - name: grpc
               containerPort: 9443
+            {{- if $wireGuard.enabled }}
+            - name: enrollment
+              protocol: UDP
+              containerPort: {{ $wireGuard.port }}
+              hostPort: {{ $wireGuard.port }}
+              hostIP: {{ $wireGuard.hostIP | quote }}
+            {{- end }}
           readinessProbe:
             tcpSocket:
               port: grpc
@@ -140,6 +160,11 @@ spec:
               readOnly: true
             - name: runtime
               mountPath: /run/kfm-workers
+            {{- if $wireGuard.enabled }}
+            - name: wireguard
+              mountPath: /etc/kfm-wireguard
+              readOnly: true
+            {{- end }}
       volumes:
         - name: pools
           configMap:
@@ -157,6 +182,14 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 10Mi
+        {{- if $wireGuard.enabled }}
+        - name: wireguard
+          secret:
+            secretName: {{ required "WireGuard enrollment seedSecret is required" $wireGuard.seedSecret | quote }}
+            items:
+              - key: seed
+                path: seed
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

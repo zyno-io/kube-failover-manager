@@ -35,11 +35,27 @@ type Machine struct {
 	Name          string    `json:"name"`
 	InstanceID    string    `json:"instanceID,omitempty"`
 	ConfigApplied bool      `json:"configApplied,omitempty"`
+	Bootstrap     Bootstrap `json:"bootstrap,omitzero"`
 	BootID        string    `json:"preDetachBootID,omitempty"`
 	NodeUID       types.UID `json:"nodeUID,omitempty"`
 	Phase         phase     `json:"phase"`
 	Since         time.Time `json:"since"`
 	Reason        string    `json:"reason,omitempty"`
+}
+
+// Bootstrap is a bounded record for the current machine request. Key material
+// is kept outside the inventory.
+type Bootstrap struct {
+	Address      string    `json:"address"`
+	Expires      time.Time `json:"expires"`
+	UserDataHash string    `json:"userDataHash"`
+	RetryAfter   time.Time `json:"retryAfter,omitzero"`
+	Fingerprint  string    `json:"fingerprint,omitempty"`
+	Revoked      bool      `json:"revoked,omitempty"`
+}
+
+func (m Machine) bootstrapPending() bool {
+	return m.Bootstrap.UserDataHash != "" && !m.Bootstrap.Revoked
 }
 
 func (m Machine) providerID() string { return m.Provider + "://" + m.InstanceID }

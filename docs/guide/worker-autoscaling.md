@@ -9,9 +9,8 @@ permanent management nodes with dedicated capacity and API access.
 
 The Helm deployment is disabled by default. Use the design on a disposable
 cluster first. Required production inputs include the pinned image and
-ISO, an independent source of rendered worker configs, a trusted issuer for
-maintenance endpoint attestations, and tested worker network policies.
-The chart installs the KFM component. Deploy CA and the attestation issuer
+ISO, an independent source of rendered worker configs, authenticated
+maintenance enrollment, and tested worker network policies. Deploy CA
 separately under the cluster's platform configuration.
 
 ## Configure a pool
@@ -99,6 +98,49 @@ exactly one worker config and omit a per-instance hostname. Mount it as
 `<pool-id>.yaml` in the Secret selected by `workerAutoscaler.workerConfigsSecret`.
 The file digest binds it to the pool. Never put cluster join material in
 instance user data or a reusable image.
+
+### Automatic WireGuard enrollment
+
+Set `disablePublicIPv4: true` on every pool using this mode. Give each
+worker one VPC attachment on `eth1`. Pin the controller to the permanent
+node whose private VPC address is reachable from those worker subnets.
+The chart maps a UDP host port on that address to the userspace WireGuard
+listener. Use a CNI with UDP host-port support and allow that mapping in
+the workload's namespace policy. Choose a port outside the NodePort range.
+
+```yaml
+workerAutoscaler:
+  nodeSelector:
+    kubernetes.io/hostname: management-node
+  wireGuardEnrollment:
+    enabled: true
+    hostIP: 10.70.20.4
+    port: 51871
+    tunnelSubnet: 10.70.21.0/30
+    seedSecret: edge-worker-enrollment
+```
+
+Use an unused private IPv4 /30 and mount 32 random bytes as the
+Secret's `seed` key. Keep it available across restarts and handle any
+pending enrollment records before rotating it. Restrict TCP 50000 to
+the bootstrap path and UDP enrollment access to worker VPCs.
+
+KFM records the worker address, boot-data digest and deadline before
+writing request-specific WireGuard credentials and the assigned private
+VPC address to provider user data. It verifies the mounted ISO and
+reboots the VM to load the profile. Each probe opens a temporary peer,
+reads the Talos maintenance public-key fingerprint, and closes the peer.
+KFM records the fingerprint before applying the worker config with the
+pinned key and private VPC address.
+
+KFM retries clearing the scoped user data after apply, expiry, or accepted
+worker removal. The peer expires at the boot deadline or after 15 minutes,
+whichever comes first. A failed cleanup holds admission or removal.
+KFM preserves unrelated user data and surfaces the conflict for
+reconciliation. Keep this enrollment mode available until its pending
+records have been revoked.
+
+### External attestation issuer
 
 The trusted enrollment authority publishes `attest-<machine-name>` in the
 autoscaler namespace. It must derive the maintenance certificate's

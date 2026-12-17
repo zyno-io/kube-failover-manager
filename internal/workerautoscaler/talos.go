@@ -50,13 +50,21 @@ func (t TalosEnrollment) Apply(ctx context.Context, p Pool, m Machine, instance 
 	if err := json.Unmarshal([]byte(cm.Data["attestation.json"]), &proof); err != nil {
 		return fmt.Errorf("invalid Talos endpoint attestation")
 	}
-	fingerprint, err := base64.StdEncoding.DecodeString(proof.Fingerprint)
-	if err != nil || len(fingerprint) != sha256.Size || proof.RequestID != m.ID || proof.PoolRevision != m.Revision ||
+	if proof.RequestID != m.ID || proof.PoolRevision != m.Revision ||
 		proof.InstanceID != instance.ID || proof.PrivateAddress != instance.Address.String() ||
 		!proof.Expires.After(time.Now()) || proof.Expires.After(time.Now().Add(15*time.Minute)) {
 		return fmt.Errorf("the Talos endpoint attestation does not match the pending worker")
 	}
+	return t.ApplyPinned(ctx, p, m, instance, proof.Fingerprint, nil)
+}
 
+// ApplyPinned delivers the configured worker template to an authenticated
+// maintenance endpoint using its verified public-key fingerprint.
+func (t TalosEnrollment) ApplyPinned(ctx context.Context, p Pool, m Machine, instance Instance, fingerprint string, networkPatch []byte) error {
+	decoded, err := base64.StdEncoding.DecodeString(fingerprint)
+	if err != nil || len(decoded) != sha256.Size {
+		return fmt.Errorf("invalid maintenance public-key fingerprint")
+	}
 	file := filepath.Join(t.ConfigDir, p.ID+".yaml")
 	config, err := os.ReadFile(file)
 	if err != nil {
@@ -69,6 +77,9 @@ func (t TalosEnrollment) Apply(ctx context.Context, p Pool, m Machine, instance 
 	patch, err := workerPatch(config, p, m)
 	if err != nil {
 		return err
+	}
+	if len(networkPatch) != 0 {
+		patch = append(append(patch, "\n---\n"...), networkPatch...)
 	}
 	// Kubernetes can swap the mounted Secret between the digest check and
 	// talosctl opening the file. Apply the exact worker bytes we checked.
@@ -85,7 +96,7 @@ func (t TalosEnrollment) Apply(ctx context.Context, p Pool, m Machine, instance 
 	bounded, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(bounded, t.Binary, "apply-config", "--insecure", "--nodes", instance.Address.String(),
-		"--cert-fingerprint", proof.Fingerprint, "--file", verified, "--config-patch", "@"+overlay)
+		"--cert-fingerprint", fingerprint, "--file", verified, "--config-patch", "@"+overlay)
 	if err := cmd.Run(); err != nil {
 		// Talos CLI output may contain parts of the worker configuration.
 		return fmt.Errorf("apply Talos configuration to the attested worker: %w", err)

@@ -128,19 +128,22 @@ func (c *WorkerClient) Create(ctx context.Context, p worker.Pool, m worker.Machi
 		Instance instance `json:"instance"`
 	}
 	request := struct {
-		Region          string   `json:"region"`
-		Plan            string   `json:"plan"`
-		Label           string   `json:"label"`
-		Hostname        string   `json:"hostname"`
-		Tags            []string `json:"tags"`
-		ISOID           string   `json:"iso_id"`
-		FirewallGroupID string   `json:"firewall_group_id"`
-		AttachVPC       []string `json:"attach_vpc"`
-		ActivationEmail bool     `json:"activation_email"`
+		Region            string   `json:"region"`
+		Plan              string   `json:"plan"`
+		Label             string   `json:"label"`
+		Hostname          string   `json:"hostname"`
+		Tags              []string `json:"tags"`
+		ISOID             string   `json:"iso_id"`
+		FirewallGroupID   string   `json:"firewall_group_id"`
+		AttachVPC         []string `json:"attach_vpc"`
+		ActivationEmail   bool     `json:"activation_email"`
+		DisablePublicIPv4 bool     `json:"disable_public_ipv4,omitempty"`
+		EnableIPv6        bool     `json:"enable_ipv6,omitempty"`
 	}{
 		Region: p.Region, Plan: p.Plan, Label: m.Name, Hostname: m.Name, ISOID: p.ISOID,
 		FirewallGroupID: p.FirewallGroupID, AttachVPC: []string{p.VPCID},
-		Tags: []string{c.clusterTag, "kfm-worker", "kfm-request-" + m.ID},
+		Tags:              []string{c.clusterTag, "kfm-worker", "kfm-request-" + m.ID},
+		DisablePublicIPv4: p.DisablePublicIPv4, EnableIPv6: p.DisablePublicIPv4,
 	}
 	if err := c.request(ctx, http.MethodPost, "/instances", request, &result); err != nil {
 		return "", err
@@ -201,25 +204,38 @@ func (c *WorkerClient) Lookup(ctx context.Context, p worker.Pool, m worker.Machi
 	if !result.Active {
 		return result, nil
 	}
+	address, err := c.workerVPCAddress(ctx, p, found.ID)
+	if err != nil {
+		return nil, err
+	}
+	result.Address = address
+	return result, nil
+}
+
+func (c *WorkerClient) workerVPCAddress(ctx context.Context, p worker.Pool, instanceID string) (netip.Addr, error) {
 	type network struct {
 		ID      string `json:"id"`
 		Address string `json:"ip_address"`
 	}
-	networks, err := list[network](ctx, c, "/instances/"+found.ID+"/vpcs", nil, "vpcs")
+	networks, err := list[network](ctx, c, "/instances/"+instanceID+"/vpcs", nil, "vpcs")
 	if err != nil {
-		return nil, err
+		return netip.Addr{}, err
 	}
+	if p.DisablePublicIPv4 && len(networks) != 1 {
+		return netip.Addr{}, fmt.Errorf("private Vultr worker must have exactly one VPC attachment")
+	}
+	var address netip.Addr
 	for _, network := range networks {
 		if network.ID != p.VPCID {
 			continue
 		}
 		ip, err := netip.ParseAddr(network.Address)
-		if err != nil || !p.PrivateCIDR.Contains(ip) || result.Address.IsValid() {
-			return nil, fmt.Errorf("invalid or ambiguous private address on worker VPC")
+		if err != nil || !p.PrivateCIDR.Contains(ip) || address.IsValid() {
+			return netip.Addr{}, fmt.Errorf("invalid or ambiguous private address on worker VPC")
 		}
-		result.Address = ip
+		address = ip
 	}
-	return result, nil
+	return address, nil
 }
 
 func (c *WorkerClient) BootMediaAttached(ctx context.Context, p worker.Pool, m worker.Machine) (bool, error) {

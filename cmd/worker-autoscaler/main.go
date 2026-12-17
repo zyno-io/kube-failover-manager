@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,6 +30,7 @@ import (
 
 type options struct {
 	config, inventory, namespace, address, tlsDir, caIdentity, tokenFile, workerConfigs, runtimeDir, talosctl string
+	wireGuardEndpoint, wireGuardSubnet, wireGuardKeyFile                                                      string
 }
 
 func main() {
@@ -43,6 +45,9 @@ func main() {
 	flag.StringVar(&o.workerConfigs, "worker-configs", "/etc/kfm-worker-configs", "rendered Talos worker config directory")
 	flag.StringVar(&o.runtimeDir, "runtime-dir", "/run/kfm-workers", "private scratch directory")
 	flag.StringVar(&o.talosctl, "talosctl", "/talosctl", "pinned talosctl executable")
+	flag.StringVar(&o.wireGuardEndpoint, "wireguard-endpoint", "", "private VPC IPv4:UDP port for WireGuard enrollment")
+	flag.StringVar(&o.wireGuardSubnet, "wireguard-subnet", "", "dedicated IPv4 /30 for the enrollment tunnel")
+	flag.StringVar(&o.wireGuardKeyFile, "wireguard-key-file", "", "raw 32-byte WireGuard enrollment seed file")
 	flag.Parse()
 	ctrl.SetLogger(zap.New())
 	if err := run(ctrl.SetupSignalHandler(), o); err != nil {
@@ -85,10 +90,14 @@ func run(ctx context.Context, o options) error {
 		return err
 	}
 	configMaps := client.CoreV1().ConfigMaps(o.namespace)
-	enrollment := worker.TalosEnrollment{
+	talos := worker.TalosEnrollment{
 		Attestations: configMaps, ConfigDir: o.workerConfigs, RuntimeDir: o.runtimeDir, Binary: o.talosctl,
 	}
 	provider := vultr.NewWorkerClient(strings.TrimSpace(string(token)), config.ClusterID)
+	enrollment, err := enrollmentMethod(o, provider, talos, config)
+	if err != nil {
+		return err
+	}
 	controller, err := worker.New(config, worker.ConfigMapStore{Client: configMaps, Name: o.inventory}, client,
 		map[string]worker.Provider{"vultr": provider}, enrollment)
 	if err != nil {
@@ -107,6 +116,27 @@ func run(ctx context.Context, o options) error {
 		return err
 	}
 	return mgr.Start(ctx)
+}
+
+func enrollmentMethod(
+	o options, provider *vultr.WorkerClient, talos worker.TalosEnrollment, config worker.Config,
+) (worker.Enrollment, error) {
+	if o.wireGuardEndpoint == "" && o.wireGuardSubnet == "" && o.wireGuardKeyFile == "" {
+		return talos, nil
+	}
+	endpoint, err := netip.ParseAddrPort(o.wireGuardEndpoint)
+	if err != nil {
+		return nil, errors.New("configure a valid WireGuard enrollment endpoint")
+	}
+	subnet, err := netip.ParsePrefix(o.wireGuardSubnet)
+	if err != nil {
+		return nil, errors.New("configure a valid WireGuard enrollment subnet")
+	}
+	key, err := os.ReadFile(o.wireGuardKeyFile)
+	if err != nil {
+		return nil, errors.New("read the WireGuard enrollment seed")
+	}
+	return vultr.NewWireGuardEnrollment(provider, talos, config, endpoint, subnet, key)
 }
 
 type workerService struct {

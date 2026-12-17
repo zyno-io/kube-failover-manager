@@ -37,6 +37,7 @@ type Pool struct {
 	FirewallGroupID          string              `json:"firewallGroupID"`
 	ISOID                    string              `json:"isoID"`
 	PrivateCIDR              netip.Prefix        `json:"privateCIDR"`
+	DisablePublicIPv4        bool                `json:"disablePublicIPv4,omitempty"`
 	Min                      int                 `json:"min"`
 	Max                      int                 `json:"max"`
 	BootTimeoutSeconds       int                 `json:"bootTimeoutSeconds"`

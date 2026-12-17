@@ -91,6 +91,85 @@ func current(t *testing.T, c *Controller) Machine {
 	return state.Machines[0]
 }
 
+type bootstrapEnrollmentFixture struct {
+	applies     int
+	revocations int
+}
+
+func (f *bootstrapEnrollmentFixture) Prepare(context.Context, Pool, *Machine, Instance) (bool, error) {
+	return true, nil
+}
+
+func (f *bootstrapEnrollmentFixture) Apply(context.Context, Pool, Machine, Instance) error {
+	f.applies++
+	return nil
+}
+
+func (f *bootstrapEnrollmentFixture) Revoke(context.Context, Pool, Machine) error {
+	f.revocations++
+	return nil
+}
+
+func TestBootstrapRevokedAfterApplyOrExpiry(t *testing.T) {
+	for _, expired := range []bool{false, true} {
+		t.Run(strconv.FormatBool(expired), func(t *testing.T) {
+			c, provider, _ := newFixture(t)
+			enrollment := &bootstrapEnrollmentFixture{}
+			c.enrollment = enrollment
+			c.config.PauseRemoval = true
+			ctx := t.Context()
+			if err := c.increase(ctx, testPool().ID, 1); err != nil {
+				t.Fatal(err)
+			}
+			provider.instance = &Instance{ID: "owned", Address: netip.MustParseAddr("10.5.0.10"), Active: true}
+			if err := c.reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+			state, version, err := c.state(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			expiration := time.Now().Add(time.Minute)
+			if expired {
+				expiration = time.Now().Add(-time.Second)
+			}
+			state.Machines[0].Bootstrap = Bootstrap{Expires: expiration, UserDataHash: "expected", Fingerprint: "pinned"}
+			if err := c.store.Save(ctx, state, version); err != nil {
+				t.Fatal(err)
+			}
+			for range 3 {
+				if err := c.reconcile(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			machine := current(t, c)
+			if enrollment.revocations != 1 || !machine.Bootstrap.Revoked || machine.Bootstrap.Fingerprint != "" {
+				t.Fatal("expected exactly one revocation even with provider removal paused")
+			}
+			if expired && enrollment.applies != 0 || !expired && enrollment.applies != 1 {
+				t.Fatal("expiry or revocation allowed an unexpected configuration apply")
+			}
+		})
+	}
+}
+
+func TestRegisteredWorkerRequiresBootstrapProof(t *testing.T) {
+	c, _, _ := newFixture(t)
+	c.enrollment = &bootstrapEnrollmentFixture{}
+	machine := Machine{Phase: booting}
+	if err := c.verifyRegisteredBootstrap(&machine); err == nil {
+		t.Fatal("accepted a worker before it had a bootstrap request")
+	}
+	machine.Bootstrap = Bootstrap{UserDataHash: "expected", Revoked: true}
+	if err := c.verifyRegisteredBootstrap(&machine); err == nil {
+		t.Fatal("accepted a worker after expiry without a verified config apply")
+	}
+	machine.ConfigApplied = true
+	if err := c.verifyRegisteredBootstrap(&machine); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAmbiguousCreateResumesByLookupAndCountsAgainstBudget(t *testing.T) {
 	c, provider, _ := newFixture(t)
 	ctx := t.Context()

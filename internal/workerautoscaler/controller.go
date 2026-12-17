@@ -233,6 +233,18 @@ func (c *Controller) reconcile(ctx context.Context) error {
 			return err
 		}
 		provider := c.providers[pool.Provider]
+		if m.bootstrapPending() && (m.ConfigApplied || m.removing() || !m.Bootstrap.Expires.After(time.Now()) ||
+			(m.Phase == booting && time.Since(m.Since) > pool.timeout())) {
+			previous := *m
+			if err := c.revokeBootstrap(ctx, pool, m); err != nil {
+				m.Reason = "BootstrapRevocationBlocked"
+				slog.Warn("Worker bootstrap revocation blocked", "machine", m.Name, "error", err)
+			}
+			if previous != *m {
+				return c.store.Save(ctx, state, version)
+			}
+			continue
+		}
 		if m.Phase == removalQueued || m.Phase == abandonQueued {
 			if removalInProgress || c.config.PauseRemoval {
 				continue

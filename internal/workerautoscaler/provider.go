@@ -26,3 +26,11 @@ type Enrollment interface {
 	// Apply verifies instance and endpoint binding before delivering a worker config.
 	Apply(context.Context, Pool, Machine, Instance) error
 }
+
+// BootstrapEnrollment owns any temporary provider-side credentials used by
+// enrollment. Prepare returns false when its progress must be saved and retried.
+type BootstrapEnrollment interface {
+	Enrollment
+	Prepare(context.Context, Pool, *Machine, Instance) (bool, error)
+	Revoke(context.Context, Pool, Machine) error
+}
