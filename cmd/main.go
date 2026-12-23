@@ -132,7 +132,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	reconciler, err := controller.NewReconcilerFromEnv(mgr.GetClient(), mgr.GetScheme())
+	reconciler, err := controller.NewReconcilerFromEnv(mgr.GetClient(), mgr.GetScheme(), mgr.GetAPIReader())
 	if err != nil {
 		setupLog.Error(err, "Failed to create reconciler")
 		os.Exit(1)

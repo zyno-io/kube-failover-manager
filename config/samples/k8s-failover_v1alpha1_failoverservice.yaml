@@ -14,7 +14,7 @@ spec:
       protocol: TCP
   failoverActive: false
   primaryCluster:
-    primaryModeAddress: "mysql-primary.mysql.svc.cluster.local"
+    primaryModeAddress: "mysql-primary.example.com"
     failoverModeAddress: "192.168.50.60" # remote cluster; may be a LoadBalancer IP, NodePort, etc.
     onFailover:
       preActions:

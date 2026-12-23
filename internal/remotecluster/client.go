@@ -21,6 +21,7 @@ var log = logf.Log.WithName("remote-cluster")
 // ClientProvider manages a cached client for the remote cluster.
 type ClientProvider struct {
 	LocalClient     client.Client
+	SecretReader    client.Reader // direct (non-cached) reader for Secrets; avoids list/watch RBAC
 	Scheme          *runtime.Scheme
 	SecretName      string
 	SecretNamespace string
@@ -31,6 +32,17 @@ type ClientProvider struct {
 	lastResourceVer string
 }
 
+// secretReader returns the reader to use for Secret lookups.
+// It prefers the direct (non-cached) SecretReader to avoid requiring
+// list/watch RBAC on Secrets. Falls back to LocalClient if SecretReader
+// is not set.
+func (p *ClientProvider) secretReader() client.Reader {
+	if p.SecretReader != nil {
+		return p.SecretReader
+	}
+	return p.LocalClient
+}
+
 // GetClient returns a client for the remote cluster, reading the kubeconfig from a Secret.
 // The client is cached and invalidated if the Secret's resourceVersion changes.
 func (p *ClientProvider) GetClient(ctx context.Context) (client.Client, error) {
@@ -38,7 +50,7 @@ func (p *ClientProvider) GetClient(ctx context.Context) (client.Client, error) {
 	defer p.mu.Unlock()
 
 	secret := &corev1.Secret{}
-	if err := p.LocalClient.Get(ctx, types.NamespacedName{
+	if err := p.secretReader().Get(ctx, types.NamespacedName{
 		Name:      p.SecretName,
 		Namespace: p.SecretNamespace,
 	}, secret); err != nil {
@@ -94,7 +106,7 @@ func (p *ClientProvider) GetRESTConfig(ctx context.Context) (*rest.Config, strin
 // Secret content is invalid.
 func (p *ClientProvider) SecretResourceVersion(ctx context.Context) (string, error) {
 	secret := &corev1.Secret{}
-	if err := p.LocalClient.Get(ctx, types.NamespacedName{
+	if err := p.secretReader().Get(ctx, types.NamespacedName{
 		Name:      p.SecretName,
 		Namespace: p.SecretNamespace,
 	}, secret); err != nil {

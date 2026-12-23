@@ -747,7 +747,7 @@ func TestNewReconcilerFromEnv_RequiresClusterID(t *testing.T) {
 	t.Setenv("REMOTE_KUBECONFIG_SECRET", "my-secret")
 	t.Setenv("REMOTE_KUBECONFIG_NAMESPACE", "my-ns")
 
-	_, err := NewReconcilerFromEnv(nil, testScheme())
+	_, err := NewReconcilerFromEnv(nil, testScheme(), nil)
 	if err == nil {
 		t.Fatal("expected error when CLUSTER_ID is empty")
 	}
@@ -759,7 +759,7 @@ func TestNewReconcilerFromEnv_RequiresRemoteSecret(t *testing.T) {
 	t.Setenv("REMOTE_KUBECONFIG_SECRET", "")
 	t.Setenv("REMOTE_KUBECONFIG_NAMESPACE", "my-ns")
 
-	_, err := NewReconcilerFromEnv(nil, testScheme())
+	_, err := NewReconcilerFromEnv(nil, testScheme(), nil)
 	if err == nil {
 		t.Fatal("expected error when REMOTE_KUBECONFIG_SECRET is empty")
 	}
@@ -771,7 +771,7 @@ func TestNewReconcilerFromEnv_RequiresRemoteNamespace(t *testing.T) {
 	t.Setenv("REMOTE_KUBECONFIG_SECRET", "my-secret")
 	t.Setenv("REMOTE_KUBECONFIG_NAMESPACE", "")
 
-	_, err := NewReconcilerFromEnv(nil, testScheme())
+	_, err := NewReconcilerFromEnv(nil, testScheme(), nil)
 	if err == nil {
 		t.Fatal("expected error when REMOTE_KUBECONFIG_NAMESPACE is empty")
 	}
@@ -783,7 +783,7 @@ func TestNewReconcilerFromEnv_Defaults(t *testing.T) {
 	t.Setenv("REMOTE_KUBECONFIG_SECRET", "my-secret")
 	t.Setenv("REMOTE_KUBECONFIG_NAMESPACE", "my-ns")
 
-	r, err := NewReconcilerFromEnv(nil, testScheme())
+	r, err := NewReconcilerFromEnv(nil, testScheme(), nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -798,7 +798,7 @@ func TestNewReconcilerFromEnv_Defaults(t *testing.T) {
 func TestNewReconcilerFromEnv_InvalidRole(t *testing.T) {
 	t.Setenv("CLUSTER_ROLE", "invalid")
 
-	_, err := NewReconcilerFromEnv(nil, testScheme())
+	_, err := NewReconcilerFromEnv(nil, testScheme(), nil)
 	if err == nil {
 		t.Fatal("expected error for invalid CLUSTER_ROLE")
 	}

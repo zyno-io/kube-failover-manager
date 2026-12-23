@@ -21,15 +21,6 @@ rules:
   - get
   - list
   - watch
-# NOTE: The Helm chart scopes this rule with resourceNames to the specific
-# remote kubeconfig Secret. When using kustomize, consider adding resourceNames
-# manually to restrict access.
-- apiGroups:
-  - ""
-  resources:
-  - secrets
-  verbs:
-  - get
 - apiGroups:
   - ""
   resources:

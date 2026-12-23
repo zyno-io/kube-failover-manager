@@ -1358,7 +1358,9 @@ func (r *FailoverServiceReconciler) SetupWithManager(mgr ctrl.Manager) error {
 }
 
 // NewReconcilerFromEnv creates a FailoverServiceReconciler with settings from environment variables.
-func NewReconcilerFromEnv(c client.Client, scheme *runtime.Scheme) (*FailoverServiceReconciler, error) {
+// secretReader should be a direct (non-cached) API reader for Secret lookups to avoid
+// requiring list/watch RBAC on Secrets.
+func NewReconcilerFromEnv(c client.Client, scheme *runtime.Scheme, secretReader client.Reader) (*FailoverServiceReconciler, error) {
 	clusterRole := os.Getenv("CLUSTER_ROLE")
 	if clusterRole == "" {
 		clusterRole = rolePrimary
@@ -1396,6 +1398,7 @@ func NewReconcilerFromEnv(c client.Client, scheme *runtime.Scheme) (*FailoverSer
 
 	provider := &remotecluster.ClientProvider{
 		LocalClient:     c,
+		SecretReader:    secretReader,
 		Scheme:          scheme,
 		SecretName:      secretName,
 		SecretNamespace: secretNamespace,
